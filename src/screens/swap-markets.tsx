@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ChartColumn, ChevronDown, Rocket, Search, Star } from "lucide-react";
+import { ChevronDown, Search, Star } from "lucide-react";
 import { CoinIcon } from "@/components/coin-icon";
+import { WalletAvatarButton } from "@/components/wallet-drawer";
 import { formatPct, formatUsd } from "@/lib/format";
 import {
   fetchCategoryMarkets,
@@ -94,6 +95,7 @@ async function loadBoard(board: Board, network: Network): Promise<MarketCoin[]> 
 
 export function SwapMarkets({ onSwap }: { onSwap: () => void }) {
   const navigate = useNavigate();
+  const [topTab, setTopTab] = useState<"crypto" | "stocks">("crypto");
   const [board, setBoard] = useState<Board>("trending");
   const [network, setNetwork] = useState<Network>("all");
   const [windowKey, setWindowKey] = useState<WindowKey>("24h");
@@ -169,8 +171,8 @@ export function SwapMarkets({ onSwap }: { onSwap: () => void }) {
   return (
     <div className="mx-auto w-full max-w-md overflow-x-clip px-4 pt-3 pb-36">
       <div className="flex items-center justify-between">
-        <div className="size-11" />
-        <h1 className="font-display text-xl font-semibold">Markets</h1>
+        <WalletAvatarButton />
+        <h1 className="font-display text-lg font-bold text-white">Markets</h1>
         <button
           type="button"
           aria-label="Search"
@@ -178,9 +180,48 @@ export function SwapMarkets({ onSwap }: { onSwap: () => void }) {
             setSearchOpen((v) => !v);
             if (searchOpen) setQuery("");
           }}
-          className="flex size-11 items-center justify-center rounded-full bg-card text-foreground"
+          className="flex size-10 items-center justify-center rounded-full bg-[#1b1d28] text-white"
         >
           <Search className="size-5" />
+        </button>
+      </div>
+
+      {/* Crypto | Stocks Underline Tabs (00:24.0s & 00:33.0s) */}
+      <div className="mt-4 grid grid-cols-2 border-b border-white/10 text-center text-sm font-semibold">
+        <button
+          type="button"
+          onClick={() => {
+            setTopTab("crypto");
+            setBoard("trending");
+            setMenu(null);
+          }}
+          className={cn(
+            "relative pb-2.5 transition-colors",
+            topTab === "crypto" ? "text-white" : "text-zinc-500 hover:text-zinc-300",
+          )}
+        >
+          Crypto
+          {topTab === "crypto" ? (
+            <span className="absolute inset-x-10 bottom-0 h-0.5 rounded-full bg-white" />
+          ) : null}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setTopTab("stocks");
+            setBoard("bstocks");
+            setNetwork("all");
+            setMenu(null);
+          }}
+          className={cn(
+            "relative pb-2.5 transition-colors",
+            topTab === "stocks" ? "text-white" : "text-zinc-500 hover:text-zinc-300",
+          )}
+        >
+          Stocks
+          {topTab === "stocks" ? (
+            <span className="absolute inset-x-10 bottom-0 h-0.5 rounded-full bg-white" />
+          ) : null}
         </button>
       </div>
 
@@ -194,75 +235,61 @@ export function SwapMarkets({ onSwap }: { onSwap: () => void }) {
         />
       ) : null}
 
-      <div className="mt-4 grid grid-cols-2 gap-3">
-        <button
-          type="button"
-          onClick={() => {
-            setBoard("predictions");
-            setNetwork("all");
-            setMenu(null);
-          }}
-          className={cn(
-            "flex h-14 items-center justify-center gap-2 rounded-2xl bg-card text-sm font-medium",
-            board === "predictions" && "ring-1 ring-primary",
-          )}
-        >
-          <ChartColumn className="size-5" />
-          Predictions
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setBoard("meme");
-            setMenu(null);
-          }}
-          className={cn(
-            "flex h-14 items-center justify-center gap-2 rounded-2xl bg-card text-sm font-medium",
-            board === "meme" && "ring-1 ring-primary",
-          )}
-        >
-          <Rocket className="size-5" />
-          Meme Rush
-        </button>
-      </div>
+      {topTab === "crypto" ? (
+        <>
+          <h2 className="mt-4 text-sm font-bold text-white">Bluechips</h2>
+          <div className="scroll-x mt-2.5 flex gap-2.5 pb-1">
+            {(top.data ?? []).slice(0, 8).map((coin) => {
+              const up = coin.change24h >= 0;
+              return (
+                <button
+                  key={coin.id}
+                  type="button"
+                  onClick={() => openCoin(coin.id)}
+                  className="flex min-w-[10.75rem] shrink-0 items-center gap-2.5 rounded-2xl bg-[#171923] px-3 py-2.5 text-left hover:bg-[#1f2230]"
+                >
+                  <CoinIcon id={coin.id} symbol={coin.symbol} image={coin.image} size={30} showChainBadge={false} />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-white">{coin.symbol}</p>
+                    <p className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold tabular">
+                      <span className="text-white">{formatUsd(coin.price, true)}</span>
+                      <span className={up ? "text-[#28c780]" : "text-[#ef5b6a]"}>{formatPct(coin.change24h)}</span>
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+            {top.isLoading ? <div className="h-14 w-44 shrink-0 animate-pulse rounded-2xl bg-[#171923]" /> : null}
+          </div>
+          {top.isError ? <p className="mt-2 text-sm text-danger">Live prices are unavailable right now.</p> : null}
+        </>
+      ) : null}
 
-      <h2 className="mt-6 text-lg font-semibold">Top traded (24h)</h2>
-      <div className="scroll-x mt-3 flex gap-3 pb-1">
-        {(top.data ?? []).slice(0, 8).map((coin) => {
-          const up = coin.change24h >= 0;
-          return (
-            <button
-              key={coin.id}
-              type="button"
-              onClick={() => openCoin(coin.id)}
-              className="w-36 shrink-0 rounded-2xl bg-card p-3 text-left"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-sm">{coin.name}</span>
-                <CoinIcon id={coin.id} symbol={coin.symbol} image={coin.image} size={28} />
-              </div>
-              <p className="mt-6 text-lg font-semibold tabular">{formatUsd(coin.price, true)}</p>
-              <p className={cn("mt-1 text-sm tabular", up ? "text-success" : "text-danger")}>{formatPct(coin.change24h)}</p>
-            </button>
-          );
-        })}
-        {top.isLoading ? <div className="h-36 w-40 shrink-0 animate-pulse rounded-2xl bg-card" /> : null}
-      </div>
-      {top.isError ? <p className="mt-2 text-sm text-danger">Live prices are unavailable right now.</p> : null}
-
-      <div className="scroll-x mt-4 flex gap-2 pb-1">
+      <div className="scroll-x mt-3.5 flex gap-2 pb-1">
         <button
           type="button"
           aria-label="Favorites"
           onClick={() => setStarsOnly((v) => !v)}
           className={cn(
-            "flex size-10 shrink-0 items-center justify-center rounded-full bg-card",
+            "flex size-9 shrink-0 items-center justify-center rounded-full bg-[#1b1d28]",
             starsOnly && "bg-primary text-primary-fg",
           )}
         >
           <Star className={cn("size-4", starsOnly && "fill-current")} />
         </button>
-        {BOARDS.map((item) => (
+        {(topTab === "stocks"
+          ? ([
+              { id: "bstocks", label: "bStocks" },
+              { id: "stocks", label: "Robinhood" },
+              { id: "ondo", label: "Ondo" },
+            ] as const)
+          : ([
+              { id: "trending", label: "Trending" },
+              { id: "meme", label: "Meme Rush" },
+              { id: "predictions", label: "Predictions" },
+              { id: "bstocks", label: "Stonks Szn" },
+            ] as const)
+        ).map((item) => (
           <button
             key={item.id}
             type="button"
@@ -272,8 +299,8 @@ export function SwapMarkets({ onSwap }: { onSwap: () => void }) {
               setMenu(null);
             }}
             className={cn(
-              "h-10 shrink-0 rounded-full bg-card px-4 text-sm",
-              board === item.id && "bg-[#3a3f72] text-foreground",
+              "h-9 shrink-0 rounded-full bg-[#1b1d28] px-3.5 text-xs font-semibold text-zinc-400",
+              board === item.id && "bg-[#282b3b] text-white",
             )}
           >
             {item.label}

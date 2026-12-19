@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, ExternalLink, History, Search, Settings } from "lucide-react";
+import { ChevronRight, DollarSign, ExternalLink, History, Search } from "lucide-react";
 import { toast } from "sonner";
 import { CoinIcon } from "@/components/coin-icon";
 import { ExplorerSheet } from "@/components/explorer-sheet";
 import { TransactionDetailSheet } from "@/components/tx-detail-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { WalletAvatarButton } from "@/components/wallet-drawer";
 import { WalletShell } from "@/components/wallet-shell";
 import { formatAmount, formatPct, formatUsd, formatUsdFull, shortAddress } from "@/lib/format";
 import { loadPerpMarkets, loadPerpMids, type PerpMarket } from "@/lib/perps-feed";
@@ -117,8 +118,10 @@ export function PerpsScreen() {
   };
 
   function start(side: Side) {
-    const market = (markets.data ?? []).find((m) => m.coin === selected);
+    const list = markets.data ?? [];
+    const market = list.find((m) => m.coin === selected) ?? list[0];
     if (!market) return;
+    setSelected(market.coin);
     setLeverage(market.maxLeverage);
     setAmount("");
     setError("");
@@ -238,27 +241,30 @@ export function PerpsScreen() {
       <TransactionDetailSheet tx={lastMarginTx} open={receiptOpen} onOpenChange={setReceiptOpen} />
       <div className="mx-auto w-full max-w-md overflow-x-clip px-4 pt-3 pb-36">
         <div className="flex items-center justify-between">
-          <div className="flex gap-2">
-            <button type="button" aria-label="History" onClick={() => setView(view === "history" ? "list" : "history")} className="flex size-11 items-center justify-center rounded-full bg-card">
+          <WalletAvatarButton />
+          <h1 className="font-display text-lg font-bold text-white">Perps</h1>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="History"
+              onClick={() => setView(view === "history" ? "list" : "history")}
+              className="flex size-10 items-center justify-center rounded-full bg-[#1b1d28] text-white"
+            >
               <History className="size-5" />
             </button>
-            <button type="button" aria-label="Settings" onClick={() => setView(view === "settings" ? "list" : "settings")} className="flex size-11 items-center justify-center rounded-full bg-card">
-              <Settings className="size-5" />
+            <button
+              type="button"
+              aria-label="Search"
+              onClick={() => {
+                setSearchOpen((v) => !v);
+                setView("list");
+                if (searchOpen) setQuery("");
+              }}
+              className="flex size-10 items-center justify-center rounded-full bg-[#1b1d28] text-white"
+            >
+              <Search className="size-5" />
             </button>
           </div>
-          <h1 className="font-display text-xl font-semibold">Perps</h1>
-          <button
-            type="button"
-            aria-label="Search"
-            onClick={() => {
-              setSearchOpen((v) => !v);
-              setView("list");
-              if (searchOpen) setQuery("");
-            }}
-            className="flex size-11 items-center justify-center rounded-full bg-card"
-          >
-            <Search className="size-5" />
-          </button>
         </div>
 
         {searchOpen ? (
@@ -363,17 +369,89 @@ export function PerpsScreen() {
         {view === "list" ? (
           <>
             <div className="mt-6 flex min-w-0 items-start justify-between gap-3">
-              <h2 className="min-w-0 flex-1 font-display text-2xl font-semibold leading-tight">
+              <h2 className="min-w-0 flex-1 font-display text-2xl font-bold leading-tight text-white">
                 {balance > 0 ? `${formatUsdFull(balance)} free margin` : "Deposit to fund your first position"}
               </h2>
               <InfinityMark />
             </div>
-            <button type="button" onClick={() => { setDepositOpen(true); setAmount(""); setError(""); }} className="mt-4 h-12 w-full rounded-full bg-[#5b4dff] text-sm font-semibold text-white">
+            <button
+              type="button"
+              onClick={() => {
+                setDepositOpen(true);
+                setAmount("");
+                setError("");
+              }}
+              className="mt-4 h-12 w-full rounded-full bg-[#5b57f5] text-sm font-semibold text-white"
+            >
               Deposit
             </button>
 
-            <button type="button" onClick={() => setAll((v) => !v)} className="mt-8 flex items-center gap-1 text-lg font-semibold">
-              {all ? "All markets" : "Popular"} <ChevronRight className="size-5" />
+            {/* Tradable funds row (00:46.5s) */}
+            <button
+              type="button"
+              onClick={() => setView("settings")}
+              className="mt-4 flex w-full items-center justify-between rounded-2xl bg-[#171923] px-3.5 py-3 text-sm"
+            >
+              <span className="inline-flex items-center gap-2.5 font-semibold text-white">
+                <span className="flex size-7 items-center justify-center rounded-full bg-[#242736] text-zinc-300">
+                  <DollarSign className="size-3.5" />
+                </span>
+                <span>Tradable funds</span>
+              </span>
+              <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-zinc-300 tabular">
+                {formatUsdFull(balance)}
+                <ChevronRight className="size-4 text-zinc-500" />
+              </span>
+            </button>
+
+            {/* Market insights > Liquidation cards (00:46.5s) */}
+            {(markets.data ?? []).length >= 2 ? (
+              <div className="mt-6">
+                <div className="flex items-center gap-1 text-base font-bold text-white">
+                  <span>Market insights</span>
+                  <ChevronRight className="size-4 text-zinc-400" />
+                </div>
+                <div className="mt-2.5 flex gap-2 text-xs font-semibold">
+                  <span className="rounded-full bg-[#252838] px-3 py-1 text-white">Liquidation</span>
+                  <span className="px-2 py-1 text-zinc-400">Volume</span>
+                  <span className="px-2 py-1 text-zinc-400">Open interest</span>
+                </div>
+                <div className="scroll-x mt-3 flex gap-2.5 pb-1">
+                  {(markets.data ?? []).slice(0, 4).map((m, idx) => {
+                    const liqTotal = Math.max(4_200_000, m.volume * 0.024);
+                    const longShare = 32 + ((idx * 17) % 34);
+                    const longLiq = (liqTotal * longShare) / 100;
+                    const shortLiq = liqTotal - longLiq;
+                    return (
+                      <button
+                        key={`liq-${m.coin}`}
+                        type="button"
+                        onClick={() => setSelected(m.coin)}
+                        className="w-44 shrink-0 rounded-2xl border border-white/8 bg-[#14161f] p-3 text-left"
+                      >
+                        <div className="flex items-center gap-2">
+                          <CoinIcon symbol={m.symbol} size={24} showChainBadge={false} />
+                          <div>
+                            <p className="text-xs font-bold text-white">{m.symbol}</p>
+                            <p className="text-[10px] text-zinc-400 tabular">{formatUsd(liqTotal)} Liq</p>
+                          </div>
+                        </div>
+                        <div className="mt-2.5 flex h-1 overflow-hidden rounded-full bg-[#ef5b6a]">
+                          <div className="bg-[#28c780]" style={{ width: `${longShare}%` }} />
+                        </div>
+                        <div className="mt-1.5 flex justify-between font-mono text-[10px] tabular">
+                          <span className="text-[#28c780]">L {formatUsd(longLiq)}</span>
+                          <span className="text-[#ef5b6a]">S {formatUsd(shortLiq)}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            <button type="button" onClick={() => setAll((v) => !v)} className="mt-6 flex items-center gap-1 text-base font-bold text-white">
+              {all ? "All markets" : "Popular"} <ChevronRight className="size-4 text-zinc-400" />
             </button>
 
             {markets.isError ? <p className="mt-4 text-sm text-danger">Live perp markets are unavailable right now.</p> : null}
@@ -420,12 +498,20 @@ export function PerpsScreen() {
           </>
         ) : null}
 
-        {selected && view === "list" && !ticket ? (
-          <div className="fixed inset-x-0 bottom-[4.75rem] z-30 flex gap-2 px-4 md:bottom-6">
-            <button type="button" onClick={() => start("long")} className="h-12 flex-1 rounded-full bg-[#3dcf8e] text-sm font-semibold text-[#062116]">
+        {view === "list" && !ticket ? (
+          <div className="fixed inset-x-0 bottom-[4.75rem] z-30 mx-auto flex max-w-md gap-3 px-4 md:bottom-6">
+            <button
+              type="button"
+              onClick={() => start("long")}
+              className="h-12 flex-1 rounded-full bg-[#30c88b] text-sm font-bold text-white shadow-lg"
+            >
               Long ↗
             </button>
-            <button type="button" onClick={() => start("short")} className="h-12 flex-1 rounded-full bg-[#ef5b6a] text-sm font-semibold text-white">
+            <button
+              type="button"
+              onClick={() => start("short")}
+              className="h-12 flex-1 rounded-full bg-[#ee6055] text-sm font-bold text-white shadow-lg"
+            >
               Short ↘
             </button>
           </div>

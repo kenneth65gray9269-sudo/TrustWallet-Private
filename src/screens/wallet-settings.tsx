@@ -1,6 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Check, Copy, Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
+import {
+  Bell,
+  BookUser,
+  Check,
+  ChevronRight,
+  Copy,
+  Crown,
+  Eye,
+  EyeOff,
+  Infinity as InfinityIcon,
+  KeyRound,
+  Lock,
+  QrCode,
+  Shield,
+  ShieldCheck,
+  SlidersHorizontal,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -151,17 +167,116 @@ export function WalletSettingsScreen() {
 
   return (
     <WalletShell title={copy.wallet.settings}>
-      <div className="mx-auto w-full max-w-lg px-4 py-8">
-        <h1 className="font-display text-xl font-semibold">{copy.wallet.settings}</h1>
+      <div className="mx-auto w-full max-w-lg px-4 py-5">
+        {/* Authentic Trust Wallet Settings Directory (01:07.5s) */}
+        <div className="divide-y divide-white/8 rounded-2xl bg-[#161821]">
+          <Link
+            to="/wallet/profile"
+            className="flex items-center justify-between px-4 py-3.5 text-sm font-medium text-white hover:bg-white/[0.03]"
+          >
+            <span className="inline-flex items-center gap-3.5">
+              <Crown className="size-4 text-amber-400" />
+              <span>Trust Premium</span>
+            </span>
+            <ChevronRight className="size-4 text-zinc-500" />
+          </Link>
 
-        <section className="mt-8">
+          <Link
+            to="/wallet/send"
+            className="flex items-center justify-between px-4 py-3.5 text-sm font-medium text-white hover:bg-white/[0.03]"
+          >
+            <span className="inline-flex items-center gap-3.5">
+              <BookUser className="size-4 text-zinc-300" />
+              <span>Address book</span>
+            </span>
+            <ChevronRight className="size-4 text-zinc-500" />
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => {
+              void (async () => {
+                const ok = await requestDeviceAuth("unlock");
+                if (!ok) return;
+                setUnlocked(true);
+                setOpen(true);
+              })();
+            }}
+            className="flex w-full items-center justify-between px-4 py-3.5 text-left text-sm font-medium text-white hover:bg-white/[0.03]"
+          >
+            <span className="inline-flex items-center gap-3.5">
+              <Lock className="size-4 text-zinc-300" />
+              <span>Security</span>
+            </span>
+            <ChevronRight className="size-4 text-zinc-500" />
+          </button>
+
+          <a
+            href="#settings-notifications"
+            className="flex items-center justify-between px-4 py-3.5 text-sm font-medium text-white hover:bg-white/[0.03]"
+          >
+            <span className="inline-flex items-center gap-3.5">
+              <Bell className="size-4 text-zinc-300" />
+              <span>Notifications</span>
+            </span>
+            <ChevronRight className="size-4 text-zinc-500" />
+          </a>
+
+          <Link
+            to="/wallet/profile"
+            className="flex items-center justify-between px-4 py-3.5 text-sm font-medium text-white hover:bg-white/[0.03]"
+          >
+            <span className="inline-flex items-center gap-3.5">
+              <SlidersHorizontal className="size-4 text-zinc-300" />
+              <span>Preferences</span>
+            </span>
+            <ChevronRight className="size-4 text-zinc-500" />
+          </Link>
+
+          <Link
+            to="/wallet/perps"
+            className="flex items-center justify-between px-4 py-3.5 text-sm font-medium text-white hover:bg-white/[0.03]"
+          >
+            <span className="inline-flex items-center gap-3.5">
+              <InfinityIcon className="size-4 text-zinc-300" />
+              <span>Perps</span>
+            </span>
+            <ChevronRight className="size-4 text-zinc-500" />
+          </Link>
+
+          <a
+            href="#settings-install"
+            className="flex items-center justify-between px-4 py-3.5 text-sm font-medium text-white hover:bg-white/[0.03]"
+          >
+            <span className="inline-flex items-center gap-3.5">
+              <QrCode className="size-4 text-zinc-300" />
+              <span>Sync to Extension</span>
+            </span>
+            <ChevronRight className="size-4 text-zinc-500" />
+          </a>
+
+          <Link
+            to="/security"
+            className="flex items-center justify-between px-4 py-3.5 text-sm font-medium text-white hover:bg-white/[0.03]"
+          >
+            <span className="inline-flex items-center gap-3.5">
+              <Shield className="size-4 text-zinc-300" />
+              <span>About</span>
+            </span>
+            <ChevronRight className="size-4 text-zinc-500" />
+          </Link>
+        </div>
+
+        <section id="settings-install" className="mt-8">
           <h2 className="text-sm font-medium text-muted">Install app</h2>
           <div className="mt-3">
             <PwaInstall />
           </div>
         </section>
 
-        <AlertToggle />
+        <div id="settings-notifications">
+          <AlertToggle />
+        </div>
 
         <section className="mt-10">
           <h2 className="text-sm font-medium text-muted">{copy.wallet.phrase} ({walletLabel})</h2>

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Check, Copy, ExternalLink, Share2, X } from "lucide-react";
+import { ChainBadge, CoinIcon } from "@/components/coin-icon";
 import { ExplorerSheet } from "@/components/explorer-sheet";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useMarketMap } from "@/hooks/use-markets";
@@ -31,10 +32,10 @@ export function TransactionDetailSheet({
   const walletChainAddr = coin ? addresses[coin.chain] : "";
   const walletChainBal = coin ? holdingAmount(holdings, coin.id) : 0;
   const tokenSpec = coin ? getTokenSpec(coin) : undefined;
-  const effectiveFeeSymbol = tx.feeSymbol || (coin ? getFeeCoin(coin).symbol : tx.symbol);
+  const isEnergyRental = tx.note === "Energy Rental";
+  const effectiveFeeSymbol = isEnergyRental && tx.fee === 0 ? "TRX" : tx.feeSymbol || (coin ? getFeeCoin(coin).symbol : tx.symbol);
   const feeCoin = getCoin(effectiveFeeSymbol);
   const positive = tx.type === "receive" || tx.type === "buy";
-  const isEnergyRental = tx.note === "Energy Rental";
   const feePx = feeCoin ? usdPrice(feeCoin.id, markets[feeCoin.id]?.price) : 0;
   const feeUsd = tx.fee === 0 ? 0 : effectiveFeeSymbol === "USD" ? tx.fee : tx.fee * feePx;
   const liveCoinPx = coin ? usdPrice(coin.id, markets[coin.id]?.price) : 0;
@@ -43,9 +44,9 @@ export function TransactionDetailSheet({
   const title = isEnergyRental
     ? "Energy Rental"
     : tx.type === "send"
-      ? `Sent ${tx.symbol}`
+      ? "Sent"
       : tx.type === "receive"
-        ? `Received ${tx.symbol}`
+        ? "Received"
         : tx.type === "swap"
           ? `Swap ${tx.symbol} → ${tx.toSymbol ?? ""}`
           : `Buy ${tx.symbol}`;
@@ -62,35 +63,32 @@ export function TransactionDetailSheet({
     }
   }
 
-  const fullDate = new Date(tx.timestamp).toLocaleString("en-US", {
+  const fullDate = new Date(tx.timestamp).toLocaleString("en-GB", {
+    day: "2-digit",
     month: "short",
-    day: "numeric",
     year: "numeric",
-    hour: "numeric",
+    hour: "2-digit",
     minute: "2-digit",
+    hour12: false,
   });
 
   const counterparty = tx.type === "receive" ? tx.fromAddress : tx.toAddress;
   const networkName = tx.network || coin?.chainName || "Mainnet";
-  const standardBadge = tx.tokenStandard || tokenSpec?.badge || "";
   const contractAddr = tx.contractAddress || tokenSpec?.contractAddress;
   const methodLabel = tx.txMethod || tokenSpec?.txMethod;
   const gasBreakdown = tx.feeBreakdown || tokenSpec?.gasModel;
-  const feeUsdFormatted =
-    feeUsd > 0 && feeUsd < 0.01
-      ? `$${feeUsd.toFixed(4)}`
-      : formatUsdFull(feeUsd);
 
   return (
     <>
       <ExplorerSheet tx={tx} open={explorerOpen} onOpenChange={setExplorerOpen} />
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto rounded-3xl border border-white/10 bg-[#181a20] p-0 text-white sm:max-w-md [&>button]:hidden">
-          <div className="flex items-center justify-between px-5 pt-5 pb-2">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto rounded-3xl border border-white/10 bg-[#171923] p-0 text-white sm:max-w-md [&>button]:hidden">
+          {/* Header Matching Energy Rental Sheet (02:06.0s) */}
+          <div className="relative flex items-center justify-center px-5 pt-5 pb-3">
             <button
               type="button"
               onClick={() => void copyValue("share", tx.hash || counterparty || "")}
-              className="flex size-9 items-center justify-center rounded-full text-zinc-400 hover:bg-white/5 hover:text-white"
+              className="absolute left-4 flex size-9 items-center justify-center rounded-full bg-[#232635] text-zinc-300 hover:text-white"
               aria-label="Share"
             >
               <Share2 className="size-4" />
@@ -104,52 +102,134 @@ export function TransactionDetailSheet({
             <button
               type="button"
               onClick={() => onOpenChange(false)}
-              className="flex size-9 items-center justify-center rounded-full text-zinc-400 hover:bg-white/5 hover:text-white"
+              className="absolute right-4 flex size-9 items-center justify-center rounded-full bg-[#232635] text-zinc-300 hover:text-white"
               aria-label="Close"
             >
               <X className="size-5" />
             </button>
           </div>
 
-          <div className="px-6 pt-2 pb-4 text-center">
-            <p className="font-display text-3xl font-bold tracking-tight text-white tabular">
-              ≈ {formatUsdFull(displayUsd)}
-            </p>
-            <p
-              className={cn(
-                "mt-1 font-mono text-sm font-medium tabular",
-                positive ? "text-[#05d18c]" : "text-zinc-400",
-              )}
-            >
-              {positive ? "+" : "-"}
-              {formatAmount(tx.amount, 8)} {tx.symbol}
-            </p>
-            {tx.type === "swap" && tx.toAmount && tx.toSymbol ? (
-              <p className="mt-1 font-mono text-xs font-semibold text-[#05d18c] tabular">
-                Credited: +{formatAmount(tx.toAmount, 8)} {tx.toSymbol}
+          {/* Left-Aligned CoinIcon + Signed Token Amount + USD Subtitle (02:06.0s) */}
+          <div className="flex items-center gap-3.5 px-5 pt-1 pb-4">
+            {coin ? <CoinIcon id={coin.id} symbol={coin.symbol} size={44} /> : null}
+            <div className="min-w-0 tabular">
+              <p
+                className={cn(
+                  "font-display text-xl font-bold tracking-tight",
+                  positive ? "text-[#28c780]" : "text-white",
+                )}
+              >
+                {positive ? "+" : "-"}
+                {formatAmount(tx.amount, 8)} {tx.symbol}
               </p>
-            ) : null}
+              <p className="mt-0.5 text-sm text-zinc-400">{formatUsdFull(displayUsd)}</p>
+              {tx.type === "swap" && tx.toAmount && tx.toSymbol ? (
+                <p className="mt-0.5 font-mono text-xs font-semibold text-[#28c780]">
+                  Credited: +{formatAmount(tx.toAmount, 8)} {tx.toSymbol}
+                </p>
+              ) : null}
+            </div>
           </div>
 
+          {/* Clean Key-Value Rows Matching Trust Wallet Sheet (02:06.0s) */}
           <div className="space-y-4 px-5 pb-6 text-sm">
-            <div className="space-y-3.5 rounded-2xl bg-[#22252e] p-4">
+            <div className="space-y-3.5 border-t border-white/8 pt-4">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-zinc-400">Date</span>
+                <span className="font-semibold text-white tabular">{fullDate}</span>
+              </div>
+
+              {counterparty ? (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-zinc-400">
+                    {tx.type === "receive" ? "Sender" : "Recipient"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void copyValue("addr", counterparty)}
+                    className="inline-flex items-center gap-1.5 font-mono text-sm font-semibold text-white hover:text-[#7c79ff]"
+                  >
+                    <span>{shortAddress(counterparty, 7, 7)}</span>
+                    {copiedKey === "addr" ? (
+                      <Check className="size-3.5 text-[#28c780]" />
+                    ) : (
+                      <Copy className="size-3.5 text-zinc-400" />
+                    )}
+                  </button>
+                </div>
+              ) : null}
+
               {tx.hash ? (
-                <div className="flex items-start justify-between gap-3">
-                  <span className="shrink-0 text-zinc-400">Tx Hash ID</span>
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setExplorerOpen(true)}
+                    className="inline-flex items-center gap-1.5 text-zinc-400 hover:text-white"
+                  >
+                    <span>Transaction</span>
+                    <ExternalLink className="size-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => void copyValue("hash", tx.hash)}
-                    className="inline-flex items-center gap-1 text-right font-mono text-xs text-[#7c8cff] hover:underline"
+                    className="inline-flex items-center gap-1.5 font-mono text-sm font-semibold text-white hover:text-[#7c79ff]"
                   >
-                    <span>{shortAddress(tx.hash, 10, 8)}</span>
-                    {copiedKey === "hash" ? <Check className="size-3.5 text-[#05d18c]" /> : <Copy className="size-3" />}
+                    <span>{shortAddress(tx.hash, 6, 4)}</span>
+                    {copiedKey === "hash" ? (
+                      <Check className="size-3.5 text-[#28c780]" />
+                    ) : (
+                      <Copy className="size-3.5 text-zinc-400" />
+                    )}
                   </button>
                 </div>
               ) : null}
 
               <div className="flex items-center justify-between gap-3">
+                <span className="text-zinc-400">Status</span>
+                <span
+                  className={cn(
+                    "font-semibold",
+                    tx.status === "confirmed"
+                      ? "text-[#28c780]"
+                      : tx.status === "pending"
+                        ? "text-amber-400"
+                        : "text-rose-400",
+                  )}
+                >
+                  {tx.status === "confirmed" ? "Completed" : tx.status === "pending" ? "Pending" : "Failed"}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-3.5 border-t border-white/8 pt-4">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-zinc-400">Network</span>
+                <div className="inline-flex items-center gap-2 font-semibold text-white">
+                  {coin ? <ChainBadge chain={coin.chain} size={18} rounded="md" /> : null}
+                  <span>{networkName}</span>
+                </div>
+              </div>
+
+              <div className="flex items-start justify-between gap-3">
+                <span className="border-b border-dotted border-zinc-500 pb-0.5 text-zinc-400">Network fee</span>
+                <div className="text-right tabular">
+                  <p className="font-semibold text-white">
+                    {formatAmount(tx.fee, 8)} {effectiveFeeSymbol}
+                  </p>
+                  {feeUsd > 0 ? (
+                    <p className="text-xs text-zinc-400">
+                      ≈ {feeUsd < 0.01 ? `$${feeUsd.toFixed(4)}` : formatUsdFull(feeUsd)}
+                    </p>
+                  ) : null}
+                  {gasBreakdown && !isEnergyRental ? (
+                    <p className="mt-0.5 text-[11px] text-zinc-500">{gasBreakdown}</p>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
                 <span className="text-zinc-400">Wallet</span>
-                <span className="font-medium text-white">
+                <span className="font-medium text-zinc-200">
                   {walletLabel || "Main Wallet 1"} ({formatAmount(walletChainBal, 6)} {coin?.symbol ?? tx.symbol})
                 </span>
               </div>
@@ -160,61 +240,10 @@ export function TransactionDetailSheet({
                   <button
                     type="button"
                     onClick={() => void copyValue("myAddr", walletChainAddr)}
-                    className="inline-flex items-center gap-1 font-mono text-xs text-zinc-200 hover:text-white"
+                    className="inline-flex items-center gap-1 font-mono text-xs text-zinc-300 hover:text-white"
                   >
                     <span>{shortAddress(walletChainAddr, 8, 6)}</span>
-                    {copiedKey === "myAddr" ? <Check className="size-3.5 text-[#05d18c]" /> : <Copy className="size-3" />}
-                  </button>
-                </div>
-              ) : null}
-
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-zinc-400">Date</span>
-                <span className="font-medium text-white tabular">{fullDate}</span>
-              </div>
-
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-zinc-400">Status</span>
-                <span
-                  className={cn(
-                    "font-semibold",
-                    tx.status === "confirmed"
-                      ? "text-[#05d18c]"
-                      : tx.status === "pending"
-                        ? "text-amber-400"
-                        : "text-red-400",
-                  )}
-                >
-                  {tx.status === "confirmed" ? "Completed" : tx.status === "pending" ? "Pending" : "Failed"}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-zinc-400">Network</span>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-medium text-white">{networkName}</span>
-                  {standardBadge ? (
-                    <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
-                      {standardBadge}
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-
-              {counterparty ? (
-                <div className="flex items-start justify-between gap-4">
-                  <span className="shrink-0 text-zinc-400">
-                    {tx.type === "receive" ? "Sender" : "Recipient"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void copyValue("addr", counterparty)}
-                    className="max-w-[15rem] text-right font-mono text-xs leading-relaxed break-all text-white hover:text-[#5b57f5]"
-                  >
-                    {counterparty}
-                    {copiedKey === "addr" ? (
-                      <Check className="ms-1 inline size-3.5 text-[#05d18c]" />
-                    ) : null}
+                    {copiedKey === "myAddr" ? <Check className="size-3.5 text-[#28c780]" /> : <Copy className="size-3" />}
                   </button>
                 </div>
               ) : null}
@@ -229,7 +258,7 @@ export function TransactionDetailSheet({
                   >
                     {shortAddress(contractAddr, 8, 6)}
                     {copiedKey === "contract" ? (
-                      <Check className="ms-1 inline size-3.5 text-[#05d18c]" />
+                      <Check className="ms-1 inline size-3.5 text-[#28c780]" />
                     ) : null}
                   </button>
                 </div>
@@ -241,35 +270,15 @@ export function TransactionDetailSheet({
                   <span className="font-mono text-xs text-zinc-300">{methodLabel}</span>
                 </div>
               ) : null}
-
-              {tx.memo ? (
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-zinc-400">Memo / Tag</span>
-                  <span className="font-mono text-xs font-medium text-white">{tx.memo}</span>
-                </div>
-              ) : null}
-
-              <div className="flex items-start justify-between gap-3 pt-1">
-                <span className="text-zinc-400">Network fee</span>
-                <div className="text-right tabular">
-                  <p className="font-semibold text-white">
-                    {formatAmount(tx.fee, 8)} {effectiveFeeSymbol}
-                  </p>
-                  <p className="text-xs text-zinc-400">≈ {feeUsdFormatted}</p>
-                  {gasBreakdown ? (
-                    <p className="mt-0.5 text-[11px] text-zinc-500">{gasBreakdown}</p>
-                  ) : null}
-                </div>
-              </div>
             </div>
 
             {tx.hash ? (
               <button
                 type="button"
                 onClick={() => setExplorerOpen(true)}
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#3275ff] font-display text-sm font-semibold text-white transition-colors hover:bg-[#3275ff]/90"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#5b57f5] font-display text-sm font-semibold text-white transition-colors hover:bg-[#5b57f5]/90"
               >
-                <span>View wallet & tx on block explorer</span>
+                <span>View wallet &amp; tx on block explorer</span>
                 <ExternalLink className="size-4" />
               </button>
             ) : null}

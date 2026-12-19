@@ -67,7 +67,7 @@ export function WalletActivityScreen() {
   const activeCoin = coinFilter ? COIN_BY_ID[coinFilter] : undefined;
 
   return (
-    <WalletShell title={copy.wallet.activity}>
+    <WalletShell home>
       <TransactionDetailSheet
         tx={selectedTx}
         open={Boolean(selectedTx)}
@@ -80,16 +80,16 @@ export function WalletActivityScreen() {
           <button
             type="button"
             onClick={() => void navigate({ to: "/wallet" })}
-            className="flex size-9 items-center justify-center rounded-full text-foreground hover:bg-card"
+            className="flex size-10 items-center justify-center rounded-full bg-[#1b1d28] text-white hover:bg-[#242736]"
             aria-label="Back"
           >
             <ArrowLeft className="size-5" />
           </button>
-          <h1 className="font-display text-lg font-semibold">{copy.wallet.activity}</h1>
+          <h1 className="font-display text-base font-bold text-white">{copy.wallet.activity}</h1>
           <button
             type="button"
             onClick={() => setShowFilters((s) => !s)}
-            className="flex size-9 items-center justify-center rounded-full text-muted hover:bg-card hover:text-foreground"
+            className="flex size-10 items-center justify-center rounded-full bg-[#1b1d28] text-white hover:bg-[#242736]"
             aria-label="Filter"
           >
             <SlidersHorizontal className="size-4" />

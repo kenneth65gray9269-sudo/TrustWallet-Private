@@ -254,7 +254,7 @@ export function WalletAssetScreen({ id }: { id: string }) {
   const buyersPct = Math.round((tradeStats.buyers / Math.max(1, tradeStats.buyers + tradeStats.sellers)) * 100);
 
   return (
-    <WalletShell title={coin.symbol}>
+    <WalletShell home>
       <TransactionDetailSheet
         tx={selectedTx}
         open={Boolean(selectedTx)}
@@ -264,20 +264,24 @@ export function WalletAssetScreen({ id }: { id: string }) {
       />
 
       <div className="mx-auto w-full max-w-xl px-4 pt-3 pb-24">
-        {/* Top Navigation Row */}
+        {/* Top Navigation Row (02:01.5s) */}
         <div className="flex items-center justify-between py-2">
           <button
             type="button"
             onClick={() => void navigate({ to: "/wallet" })}
-            className="flex size-9 items-center justify-center rounded-full text-foreground hover:bg-card"
+            className="flex size-10 items-center justify-center rounded-full bg-[#1b1d28] text-white hover:bg-[#242736]"
             aria-label="Back"
           >
             <ArrowLeft className="size-5" />
           </button>
+          <div className="text-center">
+            <p className="font-display text-sm font-bold text-white">{coin.symbol}</p>
+            <p className="text-[11px] text-zinc-400 tabular">{formatTokenPrice(price)}</p>
+          </div>
           <button
             type="button"
             onClick={() => setFav((f) => !f)}
-            className="flex size-9 items-center justify-center rounded-full text-muted hover:bg-card hover:text-foreground"
+            className="flex size-10 items-center justify-center rounded-full bg-[#1b1d28] text-zinc-300 hover:bg-[#242736] hover:text-white"
             aria-label="Favorite"
           >
             <Star className={cn("size-5", fav && "fill-warning text-warning")} />
@@ -377,8 +381,15 @@ export function WalletAssetScreen({ id }: { id: string }) {
             <button
               type="button"
               onClick={() => {
-                window.history.pushState({}, "", `/wallet/receive?coin=${encodeURIComponent(coin.id)}`);
-                void navigate({ to: "/wallet/receive" });
+                try {
+                  sessionStorage.setItem("trust-receive-coin", coin.id);
+                } catch {
+                  /* ignore */
+                }
+                void navigate({
+                  to: "/wallet/receive",
+                  search: { coin: coin.id } as never,
+                });
               }}
               className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-card text-xs font-semibold text-foreground shadow-border transition-colors hover:bg-card-elevated"
             >
@@ -729,7 +740,7 @@ export function WalletAssetScreen({ id }: { id: string }) {
                 window.history.pushState({}, "", `/wallet/buy?coin=${encodeURIComponent(coin.id)}`);
                 void navigate({ to: "/wallet/buy" });
               }}
-              className="h-12 w-full rounded-full bg-[#05d18c] font-display text-sm font-bold text-black hover:bg-[#05d18c]/90"
+              className="h-12 w-full rounded-full bg-[#2ec98a] font-display text-sm font-bold text-white hover:bg-[#2ec98a]/90"
             >
               {copy.wallet.buy}
             </Button>
@@ -739,7 +750,7 @@ export function WalletAssetScreen({ id }: { id: string }) {
                 window.history.pushState({}, "", `/wallet/swap?coin=${encodeURIComponent(coin.id)}`);
                 void navigate({ to: "/wallet/swap" });
               }}
-              className="h-12 w-full rounded-full bg-[#ff6b6b] font-display text-sm font-bold text-black hover:bg-[#ff6b6b]/90"
+              className="h-12 w-full rounded-full bg-[#ea5f55] font-display text-sm font-bold text-white hover:bg-[#ea5f55]/90"
             >
               Sell
             </Button>
