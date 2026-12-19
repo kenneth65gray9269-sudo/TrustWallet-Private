@@ -995,15 +995,26 @@ export function ExplorerSheet({
               </div>
             </dl>
 
-            <a
-              href={explorer.txUrl(tx.hash)}
-              target="_blank"
-              rel="noreferrer"
-              className="mt-3 flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-white/5 text-xs font-semibold text-zinc-300 hover:bg-white/10 hover:text-white"
-            >
-              <span>Open external {explorer.domain}</span>
-              <ExternalLink className="size-3.5" />
-            </a>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <a
+                href={`/wallet/tx/${encodeURIComponent(tx.hash || tx.id)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#5b57f5]/20 text-xs font-semibold text-[#8e8bff] hover:bg-[#5b57f5]/30"
+              >
+                <span>Open Platform Receipt</span>
+                <ExternalLink className="size-3.5" />
+              </a>
+              <a
+                href={explorer.txUrl(tx.hash)}
+                target="_blank"
+                rel="noreferrer"
+                className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-white/5 text-xs font-semibold text-zinc-300 hover:bg-white/10 hover:text-white"
+              >
+                <span>Open external {explorer.domain}</span>
+                <ExternalLink className="size-3.5" />
+              </a>
+            </div>
           </div>
         </div>
       </DialogContent>
