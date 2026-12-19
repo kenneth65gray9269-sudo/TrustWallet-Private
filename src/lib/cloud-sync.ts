@@ -324,8 +324,24 @@ async function pushToCloud(forceLogin = false) {
     const walletChanged = walletKey !== lastWalletKey;
     if (!siteChanged && !walletChanged && !force) return;
 
+    const canSite = actor === "admin" && siteChanged;
     if (isPrivateClient()) {
-      if (!walletChanged) return;
+      if (canSite) {
+        const api = await cloudApi();
+        const res = await api.saveAppState({
+          data: {
+            actor: "admin",
+            proof: adminProof(),
+            site,
+          },
+        });
+        lastSiteKey = siteKey;
+        if (res.updatedAt) lastUpdatedAt = res.updatedAt;
+      }
+      if (!walletChanged) {
+        useCloud.setState({ phase: "live", lastSaved: Date.now() });
+        return;
+      }
       const { savePrivateWallet } = await import("@/lib/user-wallet");
       const current = useWallet.getState();
       const saved = await savePrivateWallet({
@@ -350,7 +366,6 @@ async function pushToCloud(forceLogin = false) {
       return;
     }
 
-    const canSite = actor === "admin" && siteChanged;
     const canWallet =
       ((actor === "admin" && walletChanged && !localLooksEmpty(wallet)) ||
         (actor === "client" && walletChanged && hasCustomWallet(wallet)));

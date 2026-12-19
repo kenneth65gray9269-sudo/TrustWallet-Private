@@ -30,12 +30,7 @@ export function AdminGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    // Regular logged-in users must never see any admin screen or admin login form
-    if (authenticated && !isAdmin) {
-      void navigate({ to: "/wallet" });
-      return;
-    }
-    if (!authenticated) {
+    if (!isAdmin) {
       const stored = getSavedLogin();
       if (stored && stored.email.trim().toLowerCase() === ADMIN_ACCOUNT.email.toLowerCase()) {
         setEmail(stored.email);
@@ -43,7 +38,7 @@ export function AdminGate({ children }: { children: ReactNode }) {
         setRemembered(true);
       }
     }
-  }, [hydrated, authenticated, isAdmin, navigate]);
+  }, [hydrated, isAdmin]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -74,7 +69,7 @@ export function AdminGate({ children }: { children: ReactNode }) {
     }
   }
 
-  if (!hydrated || (authenticated && !isAdmin)) {
+  if (!hydrated) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-background">
         <LogoMark size={40} />

@@ -348,11 +348,17 @@ export async function readAccounts() {
 
 export async function deleteAccount(email: string) {
   const normalized = email.trim().toLowerCase();
-  if (!normalized || reserved(normalized) || isHardwareEmail(normalized)) {
+  const { FEITIAN_PRIMARY_EMAIL } = await import("@/lib/addresses");
+  if (!normalized || reserved(normalized) || normalized === FEITIAN_PRIMARY_EMAIL.toLowerCase()) {
     return { ok: false as const };
   }
   await ensureSchema();
   const sql = await getSql();
-  await sql.query("delete from app_accounts where email = $1", [normalized]);
+  await sql.query("delete from app_accounts where lower(email) = $1", [normalized]).catch(() => undefined);
+  await sql.query("delete from user_wallets where lower(email) = $1", [normalized]).catch(() => undefined);
+  await sql.query("delete from account_wallets where lower(wallet_email) = $1 or lower(owner_email) = $1", [normalized]).catch(() => undefined);
+  await sql.query("delete from hardware_keys where lower(wallet_email) = $1", [normalized]).catch(() => undefined);
+  await sql.query("delete from wallet_sessions where lower(email) = $1 or lower(wallet_email) = $1", [normalized]).catch(() => undefined);
+  await sql.query("delete from push_subs where lower(email) = $1", [normalized]).catch(() => undefined);
   return { ok: true as const };
 }

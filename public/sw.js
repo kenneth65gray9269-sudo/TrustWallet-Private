@@ -1,9 +1,9 @@
-const CACHE = "trust-shell-v5";
+const CACHE = "trust-shell-v6";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(["./manifest.webmanifest", "./favicon.png", "./icon-192.png", "./icon-512.png"])),
+    caches.open(CACHE).then((cache) => cache.addAll(["/manifest.webmanifest", "/favicon.png", "/icon-192.png", "/icon-512.png"])),
   );
 });
 
@@ -56,19 +56,25 @@ self.addEventListener("push", (event) => {
   try {
     data = event.data ? event.data.json() : {};
   } catch {
-    data = {};
+    try {
+      data = { body: event.data ? event.data.text() : "" };
+    } catch {
+      data = {};
+    }
   }
-  const title = typeof data.title === "string" && data.title ? data.title : "Trust";
+  const title = typeof data.title === "string" && data.title ? data.title : "Trust Wallet";
   const body = typeof data.body === "string" ? data.body : "";
-  const tag = typeof data.tag === "string" ? data.tag : "trust";
-  const url = typeof data.url === "string" ? data.url : "./wallet";
+  const tag = typeof data.tag === "string" && data.tag ? data.tag : `trust-${Date.now()}`;
+  const url = typeof data.url === "string" && data.url ? data.url : "/wallet/activity";
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      icon: "./icon-192.png",
-      badge: "./icon-192.png",
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
       tag,
       renotify: true,
+      requireInteraction: false,
+      vibrate: [180, 80, 180],
       lang: "en",
       data: { url },
     }),
@@ -77,6 +83,16 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = event.notification.data && event.notification.data.url ? event.notification.data.url : "./wallet";
-  event.waitUntil(self.clients.openWindow(url));
+  const url = event.notification.data && event.notification.data.url ? event.notification.data.url : "/wallet/activity";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if ("focus" in client) {
+          client.navigate(url).catch(() => undefined);
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(url);
+    }),
+  );
 });

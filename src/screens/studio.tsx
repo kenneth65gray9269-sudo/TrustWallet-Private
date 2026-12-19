@@ -355,10 +355,7 @@ export function StudioScreen() {
                     {allWallets.map((row, idx) => {
                       const active = row.email === selectedEmail;
                       const isProtected =
-                        row.email === primary ||
-                        row.kind === "feitian_primary" ||
-                        row.kind === "hardware_vault" ||
-                        row.email.endsWith("@feitian.ledger");
+                        row.email === primary || row.kind === "feitian_primary";
                       return (
                         <div
                           key={row.email}
@@ -604,6 +601,7 @@ function AccountEditor({
       holdings?: Holding[];
       addresses?: Record<string, string>;
       transactions?: Transaction[];
+      scenario?: "T20" | "F20" | "K20" | null;
     },
     opts?: { toastMsg?: string; coinId?: string },
   ) {
@@ -612,6 +610,7 @@ function AccountEditor({
     const holdingsToSave = overrides?.holdings ?? buildHoldingsFromMap(latestAmountsRef.current);
     const addressesToSave = overrides?.addresses ?? latestAddressesRef.current;
     const txsToSave = overrides?.transactions ?? latestTxsRef.current;
+    const scenarioToSave = overrides?.scenario !== undefined ? overrides.scenario : scenario;
 
     if (opts?.coinId) {
       setCoinStatus((prev) => ({ ...prev, [opts.coinId!]: "saving" }));
@@ -627,7 +626,7 @@ function AccountEditor({
           profile: prof,
           holdings: holdingsToSave,
           addresses: addressesToSave,
-          scenario,
+          scenario: scenarioToSave,
           transactions: txsToSave,
         },
       });
@@ -823,6 +822,9 @@ function AccountEditor({
     });
   }
 
+  const site = useSite();
+  const setSite = useSite((s) => s.set);
+
   if (!profile) {
     return (
       <div className="mt-6 flex items-center gap-2 rounded-2xl bg-card p-6 text-sm text-muted shadow-border">
@@ -834,6 +836,32 @@ function AccountEditor({
 
   return (
     <div className="mt-6 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-card p-3.5 shadow-border">
+        <div className="text-xs text-muted">
+          Editing Target Wallet: <span className="font-mono font-semibold text-primary">{email}</span>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            useWallet.setState({
+              authenticated: true,
+              accountEmail: email,
+              role: "admin",
+              profile,
+              holdings: buildHoldingsFromMap(latestAmountsRef.current),
+              addresses: ensureWalletAddresses(latestAddressesRef.current),
+              transactions: latestTxsRef.current,
+              scenario,
+            });
+            window.location.href = "/wallet";
+          }}
+        >
+          Open & Test This Wallet →
+        </Button>
+      </div>
+
       {showSectionTabs ? (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {(
@@ -892,6 +920,52 @@ function AccountEditor({
               </Button>
             </div>
           </form>
+
+          {/* Send Notice Scenario (NONE / T20 / F20 / K20) & Confirmation Window */}
+          <div className="rounded-2xl bg-card p-4 shadow-border">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold">Send Notice Scenario & Confirmation Window</h3>
+                <p className="text-xs text-muted">
+                  Choose which notice scenario appears after a send for <span className="font-mono text-primary">{email}</span>, and configure the platform confirmation window.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {([null, "T20", "F20", "K20"] as const).map((sc) => {
+                  const activeSc = scenario === sc;
+                  return (
+                    <button
+                      key={sc ?? "NONE"}
+                      type="button"
+                      onClick={() => {
+                        setScenario(sc);
+                        void persistPatch({ scenario: sc }, { toastMsg: `Scenario set to ${sc ?? "NONE"}` });
+                      }}
+                      className={
+                        activeSc
+                          ? "h-9 rounded-lg bg-primary px-3 text-xs font-semibold text-white"
+                          : "h-9 rounded-lg bg-background px-3 text-xs font-medium text-muted shadow-border hover:text-foreground"
+                      }
+                    >
+                      {sc ?? "NONE (Standard)"}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="mt-3 grid gap-3 border-t border-border pt-3 sm:grid-cols-2">
+              <Field
+                label="Confirmation duration (minutes)"
+                value={site.sendConfirmMinutes}
+                onChange={(v) => setSite("sendConfirmMinutes", v)}
+              />
+              <Field
+                label="Target block confirmations"
+                value={site.sendConfirmCount}
+                onChange={(v) => setSite("sendConfirmCount", v)}
+              />
+            </div>
+          </div>
 
           {/* Direct 20-Token Instant Editor */}
           <div className="rounded-2xl bg-card p-4 shadow-border">
