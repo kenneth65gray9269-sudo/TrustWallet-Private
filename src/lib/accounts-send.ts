@@ -185,6 +185,36 @@ export async function sessionMatches(email: string, token: string) {
   return timingSafeEqual(Buffer.from(stored), Buffer.from(token));
 }
 
+export async function readOwnedWalletsServer(items: { email: string; token: string }[]) {
+  const { settlePrivate } = await import("@/lib/transfer-send");
+  const { loadUserWallet } = await import("@/lib/user-wallet-send");
+  const out: {
+    email: string;
+    label: string;
+    holdings: { id: string; amount: number }[];
+    btcAddress: string;
+    ethAddress: string;
+    trc20Address: string;
+  }[] = [];
+
+  for (const item of items.slice(0, 12)) {
+    const email = item.email.trim().toLowerCase();
+    if (!email || !(await sessionMatches(email, item.token))) continue;
+    const w = (await settlePrivate(email).catch(() => null)) ?? (await loadUserWallet(email).catch(() => null));
+    if (!w) continue;
+    const label = cleanWalletDisplayName(w.profile?.firstName, w.profile?.lastName);
+    out.push({
+      email,
+      label,
+      holdings: Array.isArray(w.holdings) ? w.holdings : [],
+      btcAddress: w.addresses?.btc ?? "",
+      ethAddress: w.addresses?.eth ?? "",
+      trc20Address: w.addresses?.trc20 ?? "",
+    });
+  }
+  return { ok: true as const, wallets: out };
+}
+
 export async function readAccounts() {
   await ensureSchema();
   const sql = await getSql();

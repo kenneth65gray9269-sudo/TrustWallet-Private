@@ -23,11 +23,12 @@ import {
 import { CoinIcon } from "@/components/coin-icon";
 import { WalletShell } from "@/components/wallet-shell";
 import { useMarketMap, useMarkets } from "@/hooks/use-markets";
-import { COINS, COIN_BY_ID, usdPrice } from "@/lib/coins";
+import { COINS, COIN_BY_ID, getTokenSpec, usdPrice } from "@/lib/coins";
 import { formatAmount, formatPct, formatUsd, formatUsdFull } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { hasAdminProof } from "@/lib/admin-proof";
-import { getSavedWallets } from "@/lib/mnemonic";
+import { loadOwnedWallets } from "@/lib/accounts";
+import { getSavedWallets, type SavedWalletEntry } from "@/lib/mnemonic";
 import { loadPerpMarkets } from "@/lib/perps-feed";
 import { useSite } from "@/lib/site-store";
 import { useWallet } from "@/lib/store";
@@ -50,19 +51,6 @@ function readWatch(): string[] {
   } catch {
     return DEFAULT_WATCH;
   }
-}
-
-function formatMove(value: number): { text: string; tone: "up" | "down" | "flat" } {
-  if (!Number.isFinite(value) || Math.abs(value) < 1e-6) return { text: "$0.00", tone: "flat" };
-  const abs = Math.abs(value);
-  const digits = abs >= 1 ? 2 : abs >= 0.01 ? 4 : 6;
-  const body = abs.toLocaleString("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: digits,
-  });
-  return { text: `${value > 0 ? "+" : "-"}${body}`, tone: value > 0 ? "up" : "down" };
 }
 
 function formatHeaderMove(usd: number, pct: number): string {
@@ -98,7 +86,39 @@ export function WalletHomeScreen() {
   const findRef = useRef<HTMLInputElement>(null);
 
   const walletLabel = storeWalletLabel?.trim() || (site.walletName.trim() === "Main Wallet" ? "Main Wallet 1" : site.walletName);
-  const savedWallets = useMemo(() => (menu ? getSavedWallets() : []), [menu]);
+  const [savedWallets, setSavedWallets] = useState<SavedWalletEntry[]>([]);
+  const [ownedHoldingsMap, setOwnedHoldingsMap] = useState<Record<string, { label: string; holdings: { id: string; amount: number }[] }>>({});
+  const [switchingEmail, setSwitchingEmail] = useState("");
+
+  useEffect(() => {
+    setSavedWallets(getSavedWallets());
+  }, [accountEmail, menu]);
+
+  useEffect(() => {
+    if (!menu || import.meta.env.VITE_PAGES === "true") return;
+    const list = getSavedWallets();
+    if (!list.length) return;
+    let cancelled = false;
+    void loadOwnedWallets({
+      data: {
+        items: list
+          .filter((w) => w.email && w.token)
+          .map((w) => ({ email: w.email, token: w.token })),
+      },
+    })
+      .then((res) => {
+        if (cancelled || !res?.ok) return;
+        const next: Record<string, { label: string; holdings: { id: string; amount: number }[] }> = {};
+        for (const item of res.wallets) {
+          next[item.email.toLowerCase()] = { label: item.label, holdings: item.holdings };
+        }
+        setOwnedHoldingsMap(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [menu, accountEmail]);
 
   useEffect(() => {
     setWatch(readWatch());
@@ -225,51 +245,111 @@ export function WalletHomeScreen() {
                 <Shield className="size-4 fill-current" strokeWidth={2.2} />
               </span>
               <span className="truncate text-sm font-semibold tabular">{walletLabel}</span>
+              {savedWallets.length > 1 ? (
+                <span className="rounded-full bg-[#05d18c]/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#05d18c]">
+                  {savedWallets.length}
+                </span>
+              ) : null}
             </button>
             {menu ? (
               <>
                 <button type="button" className="fixed inset-0 z-40 cursor-default" aria-label="Close menu" onClick={() => setMenu(false)} />
-                <div className="absolute top-12 left-0 z-50 w-64 rounded-xl bg-card p-1.5 shadow-float shadow-border">
+                <div className="absolute top-12 left-0 z-50 w-72 rounded-2xl bg-card p-2 shadow-float shadow-border">
                   <div className="px-3 py-2">
                     <p className="text-sm font-semibold">{walletLabel}</p>
                     <p className="text-xs text-muted tabular">{balanceText}</p>
                   </div>
-                  {savedWallets.length > 1 ? (
-                    <div className="mb-1 border-y border-border/60 py-1">
-                      <p className="px-3 py-1 text-[10px] font-semibold tracking-wider text-muted uppercase">Switch wallet</p>
-                      {savedWallets.map((w) => {
-                        const active = w.email.toLowerCase() === accountEmail.toLowerCase();
-                        return (
-                          <button
-                            key={w.email}
-                            type="button"
-                            onClick={() => {
-                              setMenu(false);
-                              if (!active) void connectSeedWallet(w.phrase);
-                            }}
-                            className={cn(
-                              "flex h-9 w-full items-center justify-between rounded-lg px-3 text-xs font-medium",
-                              active ? "bg-primary/15 text-primary" : "text-foreground hover:bg-card-elevated",
-                            )}
-                          >
-                            <span className="truncate">{w.label}</span>
-                            {active ? <span className="text-[10px] font-bold">Active</span> : null}
-                          </button>
-                        );
-                      })}
+                  {savedWallets.length > 0 ? (
+                    <div className="mb-1 border-y border-border/60 py-1.5">
+                      <p className="px-3 py-1 text-[10px] font-semibold tracking-wider text-muted uppercase">
+                        My Wallets ({savedWallets.length})
+                      </p>
+                      <div className="max-h-52 space-y-0.5 overflow-y-auto">
+                        {savedWallets.map((w) => {
+                          const key = w.email.toLowerCase();
+                          const active = key === accountEmail.toLowerCase();
+                          const remoteInfo = ownedHoldingsMap[key];
+                          const walletHoldings = active ? holdings : (remoteInfo?.holdings ?? []);
+                          const walletUsd = walletHoldings.reduce(
+                            (sum, h) => sum + h.amount * usdPrice(h.id, markets[h.id]?.price),
+                            0,
+                          );
+                          const displayLabel = active ? walletLabel : (remoteInfo?.label || w.label);
+                          return (
+                            <button
+                              key={w.email}
+                              type="button"
+                              disabled={Boolean(switchingEmail)}
+                              onClick={() => {
+                                if (active) {
+                                  setMenu(false);
+                                  return;
+                                }
+                                setSwitchingEmail(w.email);
+                                void connectSeedWallet(w.phrase).finally(() => {
+                                  setSwitchingEmail("");
+                                  setMenu(false);
+                                });
+                              }}
+                              className={cn(
+                                "flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors",
+                                active ? "bg-primary/15 text-primary" : "text-foreground hover:bg-card-elevated",
+                              )}
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-semibold">{displayLabel}</p>
+                                <p className="mt-0.5 font-mono text-[11px] text-muted tabular">
+                                  {hide
+                                    ? "••••"
+                                    : active || remoteInfo
+                                      ? formatUsdFull(walletUsd)
+                                      : "Tap to load"}
+                                </p>
+                              </div>
+                              {active ? (
+                                <span className="shrink-0 rounded-full bg-primary/20 px-2 py-0.5 text-[10px] font-bold text-primary">
+                                  Active
+                                </span>
+                              ) : switchingEmail === w.email ? (
+                                <span className="shrink-0 text-[10px] text-muted">Loading…</span>
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   ) : null}
                   <button
                     type="button"
                     onClick={() => {
                       setMenu(false);
-                      logout();
-                      void navigate({ to: "/" });
+                      try {
+                        sessionStorage.setItem("trust-welcome-mode", "new");
+                      } catch {
+                        /* ignore */
+                      }
+                      void navigate({ to: "/login" });
                     }}
-                    className="flex h-10 w-full items-center gap-2 rounded-lg px-3 text-sm text-primary hover:bg-card-elevated"
+                    className="flex h-10 w-full items-center gap-2 rounded-lg px-3 text-sm font-medium text-primary hover:bg-card-elevated"
                   >
                     <Plus className="size-4" />
-                    Add / import wallet
+                    Create new wallet
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu(false);
+                      try {
+                        sessionStorage.setItem("trust-welcome-mode", "import");
+                      } catch {
+                        /* ignore */
+                      }
+                      void navigate({ to: "/login" });
+                    }}
+                    className="flex h-10 w-full items-center gap-2 rounded-lg px-3 text-sm text-foreground hover:bg-card-elevated"
+                  >
+                    <RefreshCw className="size-4 text-muted" />
+                    Import existing wallet
                   </button>
                   <Link to="/wallet/profile" onClick={() => setMenu(false)} className="flex h-11 items-center gap-2 rounded-lg px-3 text-sm">
                     <UserRound className="size-4 text-muted" />
@@ -357,10 +437,16 @@ export function WalletHomeScreen() {
           ))}
         </div>
 
-        <button type="button" onClick={() => setShowAll((v) => !v)} className="mt-7 flex items-center gap-1 text-lg font-semibold">
-          Tokens
-          <ChevronRight className="size-5" />
-        </button>
+        <div className="mt-7 flex items-center justify-between">
+          <button type="button" onClick={() => setShowAll((v) => !v)} className="flex items-center gap-1 text-lg font-semibold">
+            <span>Tokens</span>
+            <ChevronRight className="size-5" />
+          </button>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1a1d24] px-2.5 py-1 text-[11px] font-medium text-muted">
+            <span className="size-1.5 rounded-full bg-success animate-pulse" />
+            <span>Live prices</span>
+          </span>
+        </div>
 
         {searchOpen ? (
           <input
@@ -377,20 +463,31 @@ export function WalletHomeScreen() {
             <p className="py-10 text-center text-sm text-muted">{copy.wallet.empty}</p>
           ) : (
             visible.map((r) => {
-              const move = formatMove(r.delta);
+              const spec = getTokenSpec(r.meta!);
+              const up = r.change >= 0;
               return (
                 <Link key={r.id} to="/wallet/asset/$id" params={{ id: r.id }} className="flex min-w-0 items-center gap-3 py-2.5">
                   <CoinIcon id={r.id} symbol={r.meta!.symbol} image={r.image} size={42} />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-semibold">{rowTitle(r.id, r.meta!.name)}</p>
-                    <p className="truncate text-sm text-muted tabular">
-                      {hide ? "••" : formatAmount(r.amount)} {r.meta!.symbol}
+                    <div className="flex items-center gap-1.5">
+                      <p className="truncate font-semibold">{rowTitle(r.id, r.meta!.name)}</p>
+                      <span className="shrink-0 rounded bg-[#1a1d24] px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted">
+                        {spec.badge}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs tabular">
+                      <span className="text-muted">{formatUsd(r.price, true)}</span>
+                      <span className={cn("font-medium", up ? "text-success" : "text-danger")}>
+                        {formatPct(r.change)}
+                      </span>
                     </p>
                   </div>
                   <div className="shrink-0 text-end">
-                    <p className="font-semibold tabular">{hide ? "••" : formatUsdFull(r.usd)}</p>
-                    <p className={cn("text-sm tabular", move.tone === "up" && "text-success", move.tone === "down" && "text-danger", move.tone === "flat" && "text-muted")}>
-                      {hide ? "" : move.text}
+                    <p className="font-semibold tabular">
+                      {hide ? "••" : formatAmount(r.amount)} {r.meta!.symbol}
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted tabular">
+                      {hide ? "••" : formatUsdFull(r.usd)}
                     </p>
                   </div>
                 </Link>

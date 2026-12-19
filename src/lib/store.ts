@@ -304,18 +304,22 @@ export const useWallet = create<WalletState>()(
         }
 
         const { openSeedWallet } = await import("@/lib/accounts");
-        const { applyServerWalletSnapshot, reloadSessionWallet, setHoldPush } = await import("@/lib/cloud-sync");
+        const { applyServerWalletSnapshot, prepareWalletSwitch, reloadSessionWallet, setHoldPush } =
+          await import("@/lib/cloud-sync");
         const res = await openSeedWallet({ data: { phrase: parsed.normalized } });
         if (!res.ok) {
           return { ok: false, error: res.message || "Could not restore wallet." };
         }
+        const existingLocal = getSavedWallets().find((w) => w.email.toLowerCase() === res.email.toLowerCase());
+        const resolvedLabel = existingLocal?.label?.trim() || res.label;
+        prepareWalletSwitch();
         setHoldPush(true);
         set({
           authenticated: true,
           role: "client",
           accountEmail: res.email,
           accountToken: res.token,
-          walletLabel: res.label,
+          walletLabel: resolvedLabel,
           seedPhrase: parsed.normalized,
           scenario: null,
           holdings: res.wallet.holdings,
@@ -325,7 +329,8 @@ export const useWallet = create<WalletState>()(
           balanceEpoch: BALANCE_EPOCH,
         });
         applyServerWalletSnapshot(res.wallet);
-        saveWalletToVault({ email: res.email, label: res.label, phrase: parsed.normalized, token: res.token });
+        useWallet.setState({ walletLabel: resolvedLabel });
+        saveWalletToVault({ email: res.email, label: resolvedLabel, phrase: parsed.normalized, token: res.token });
         try {
           await reloadSessionWallet();
         } finally {

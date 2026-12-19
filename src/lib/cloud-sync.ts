@@ -79,6 +79,17 @@ export function setHoldPush(next: boolean) {
   holdPush = next;
 }
 
+export function prepareWalletSwitch() {
+  syncSeq += 1;
+  if (timer) {
+    clearTimeout(timer);
+    timer = undefined;
+  }
+  pendingForce = false;
+  seededSession = "";
+  lastWalletKey = "";
+}
+
 export function applyServerWalletSnapshot(wallet: CloudWallet) {
   syncSeq += 1;
   applying = true;
@@ -86,9 +97,10 @@ export function applyServerWalletSnapshot(wallet: CloudWallet) {
     const transactions = Array.isArray(wallet.transactions) ? wallet.transactions : useWallet.getState().transactions;
     seedSeenTxs(transactions);
     seededSession = sessionKey();
+    const fullLabel = [wallet.profile?.firstName, wallet.profile?.lastName].filter(Boolean).join(" ").trim();
     useWallet.setState({
       profile: wallet.profile ?? useWallet.getState().profile,
-      walletLabel: wallet.profile?.firstName?.trim() || useWallet.getState().walletLabel,
+      walletLabel: fullLabel || useWallet.getState().walletLabel,
       holdings: Array.isArray(wallet.holdings) ? wallet.holdings : useWallet.getState().holdings,
       transactions,
       addresses: ensureWalletAddresses(wallet.addresses ?? useWallet.getState().addresses),

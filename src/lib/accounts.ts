@@ -14,6 +14,24 @@ export const openSeedWallet = createServerFn({ method: "POST" })
     return openSeedWalletServer(data.phrase);
   });
 
+export const loadOwnedWallets = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      items: z
+        .array(
+          z.object({
+            email: z.string().trim().min(3).max(160),
+            token: z.string().trim().min(10).max(200),
+          }),
+        )
+        .max(12),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const { readOwnedWalletsServer } = await import("./accounts-send");
+    return readOwnedWalletsServer(data.items);
+  });
+
 export const registerAccount = createServerFn({ method: "POST" })
   .validator(credentials)
   .handler(async ({ data }) => {
