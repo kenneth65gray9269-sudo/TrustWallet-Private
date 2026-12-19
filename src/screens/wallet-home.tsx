@@ -186,7 +186,7 @@ export function WalletHomeScreen() {
       return;
     }
     if (s.includes("fee") || s.includes("swap")) {
-      setAnswer("Swap fee is 0.3%. Stablecoins on the same chain are 0%. Ethereum to Bitcoin settles after 21 real days.");
+      setAnswer("Swap fee is 0.3% via cross-chain DEX routing. Stablecoin swaps on the same chain have 0% routing fee.");
       return;
     }
     if (s.includes("send")) {

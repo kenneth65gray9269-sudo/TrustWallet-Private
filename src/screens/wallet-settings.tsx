@@ -1,23 +1,18 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Check, Copy, Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { PwaInstall } from "@/components/pwa-install";
 import { WalletShell } from "@/components/wallet-shell";
 import { hasAdminProof } from "@/lib/admin-proof";
 import { WALLET_CODES, demoSeedPhrase, deriveWalletKeyMaterial } from "@/lib/addresses";
-import { shortAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { verifyMnemonicChecksum } from "@/lib/mnemonic";
 import { getPushPublicKey, removePushSubscription, runDueAlerts, savePushSubscription } from "@/lib/push";
 import { requestDeviceAuth } from "@/lib/device-lock";
 import { useWallet } from "@/lib/store";
-import { COINS } from "@/lib/coins";
-
-const PHRASE_PASSWORD = "Hr39/Vopq9";
 
 function keyBytes(base64: string) {
   const padding = "=".repeat((4 - (base64.length % 4)) % 4);
@@ -127,28 +122,6 @@ function AlertToggle() {
   );
 }
 
-const UPDATE_URL = "http://34.72.254.53/";
-
-function VercelUpdate() {
-  const [show, setShow] = useState(false);
-  useEffect(() => {
-    const host = window.location.hostname;
-    setShow(host === "vercel.app" || host.endsWith(".vercel.app"));
-  }, []);
-  if (!show) return null;
-  return (
-    <section className="mt-8">
-      <a
-        href={UPDATE_URL}
-        className="flex h-12 w-full items-center justify-center rounded-md bg-primary text-sm font-medium text-primary-foreground"
-      >
-        Update
-      </a>
-      <p className="mt-2 break-all text-xs text-muted">{UPDATE_URL}</p>
-    </section>
-  );
-}
-
 export function WalletSettingsScreen() {
   const logout = useWallet((s) => s.logout);
   const addresses = useWallet((s) => s.addresses);
@@ -158,14 +131,11 @@ export function WalletSettingsScreen() {
   const walletLabel = useWallet((s) => s.walletLabel);
   const copy = t();
   const navigate = useNavigate();
-  const unique = Object.entries(addresses);
   const [open, setOpen] = useState(false);
   const [keysOpen, setKeysOpen] = useState(false);
   const [revealedChain, setRevealedChain] = useState<string>("");
   const [copiedKeyId, setCopiedKeyId] = useState<string>("");
-  const [password, setPassword] = useState("");
   const [unlocked, setUnlocked] = useState(false);
-  const [error, setError] = useState(false);
   const activeWords = seedPhrase ? seedPhrase.trim().split(/\s+/).filter(Boolean) : demoSeedPhrase();
   const checksumOk = verifyMnemonicChecksum(activeWords);
   const words = unlocked ? activeWords : [];
@@ -176,28 +146,13 @@ export function WalletSettingsScreen() {
 
   function closePhrase() {
     setOpen(false);
-    setPassword("");
     setUnlocked(false);
-    setError(false);
-  }
-
-  function onUnlock(e: FormEvent) {
-    e.preventDefault();
-    if (password !== PHRASE_PASSWORD) {
-      setUnlocked(false);
-      setError(true);
-      return;
-    }
-    setError(false);
-    setUnlocked(true);
   }
 
   return (
     <WalletShell title={copy.wallet.settings}>
       <div className="mx-auto w-full max-w-lg px-4 py-8">
         <h1 className="font-display text-xl font-semibold">{copy.wallet.settings}</h1>
-
-        <VercelUpdate />
 
         <section className="mt-8">
           <h2 className="text-sm font-medium text-muted">Install app</h2>
@@ -218,11 +173,8 @@ export function WalletSettingsScreen() {
             onClick={() => {
               void (async () => {
                 const ok = await requestDeviceAuth("unlock");
-                if (ok) {
-                  setUnlocked(true);
-                  setOpen(true);
-                  return;
-                }
+                if (!ok) return;
+                setUnlocked(true);
                 setOpen(true);
               })();
             }}
@@ -252,24 +204,7 @@ export function WalletSettingsScreen() {
                   ))}
                 </ol>
               </div>
-            ) : (
-              <form className="mt-4 grid gap-3" onSubmit={onUnlock}>
-                <Input
-                  type="password"
-                  autoComplete="off"
-                  placeholder="Password"
-                  value={password}
-                  onChange={(e) => {
-                    setPassword(e.target.value);
-                    setError(false);
-                  }}
-                />
-                {error ? <p className="text-xs text-warning">Wrong password.</p> : null}
-                <Button type="submit" variant="solid">
-                  Unlock
-                </Button>
-              </form>
-            )}
+            ) : null}
           </DialogContent>
         </Dialog>
 
@@ -402,48 +337,36 @@ export function WalletSettingsScreen() {
         </Dialog>
 
         <section className="mt-10">
-          <h2 className="text-sm font-medium text-muted">Wallet codes</h2>
-          <p className="mt-2 text-xs text-muted">{WALLET_CODES.length} codes generated for this account only.</p>
+          <h2 className="text-sm font-medium text-muted">{copy.wallet.addresses}</h2>
+          <p className="mt-1.5 text-xs text-muted">
+            Deterministic public addresses across {WALLET_CODES.length} supported blockchain networks.
+          </p>
           <div className="mt-3 grid gap-2">
             {WALLET_CODES.map((spec) => {
               const code = addresses[spec.chain] || "";
               return (
                 <div key={spec.chain} className="rounded-xl bg-card px-4 py-3 shadow-border">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-sm">{spec.label}</span>
+                    <span className="text-sm font-medium">{spec.label}</span>
                     <button
                       type="button"
-                      className="text-xs text-primary"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-primary"
                       data-private
                       onClick={() => {
                         if (!code) return;
                         void navigator.clipboard.writeText(code).then(
-                          () => toast.success("Code copied"),
-                          () => toast.error("Could not copy the code."),
+                          () => toast.success(`${spec.label} address copied`),
+                          () => toast.error("Could not copy address."),
                         );
                       }}
                     >
-                      Copy
+                      <Copy className="size-3" />
+                      <span>Copy</span>
                     </button>
                   </div>
-                  <p data-private className="mt-1 font-mono text-[12px] leading-relaxed break-all">
+                  <p data-private className="mt-1 font-mono text-[12px] leading-relaxed break-all text-muted">
                     {code || "Generating…"}
                   </p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        <section className="mt-10">
-          <h2 className="text-sm font-medium text-muted">{copy.wallet.addresses}</h2>
-          <div className="mt-3 divide-y divide-border rounded-xl bg-card shadow-border">
-            {unique.map(([chain, addr]) => {
-              const coin = COINS.find((c) => c.chain === chain);
-              return (
-                <div key={chain} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
-                  <span>{coin?.chainName ?? chain}</span>
-                  <span className="font-mono text-xs text-muted">{shortAddress(addr, 8, 6)}</span>
                 </div>
               );
             })}

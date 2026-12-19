@@ -196,7 +196,7 @@ ${address}`;
             {address}
           </p>
           <p className="mt-2 text-center text-[11px] text-muted">
-            {copy.wallet.qrHint} {coin.chainName}. Another user on this platform can also send to this address or to your sign-in email.
+            {copy.wallet.qrHint} {coin.chainName}.
           </p>
 
           <div className="mt-6 grid w-full grid-cols-3 gap-2.5">

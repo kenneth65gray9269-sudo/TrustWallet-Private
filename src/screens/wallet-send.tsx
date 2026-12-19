@@ -3,16 +3,18 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeft,
   ArrowUpDown,
+  BookUser,
   Check,
   CheckCircle2,
-  ChevronRight,
+  Clock,
   Delete,
   ExternalLink,
   Info,
   Lightbulb,
   Loader2,
+  Plus,
   ScanLine,
-  Shield,
+  Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -43,7 +45,6 @@ import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
 import { ADMIN_ACCOUNT } from "@/lib/auth-config";
 import {
   issueWalletSession,
-  listPlatformAddressBook,
   lookupPlatformUser,
   transferToUser,
 } from "@/lib/transfer";
@@ -62,12 +63,48 @@ import { cn } from "@/lib/utils";
 
 const IS_STATIC_PAGES = import.meta.env.VITE_PAGES === "true";
 
-type BookEntry = {
-  label: string;
+type SavedContact = {
+  id: string;
   name: string;
-  email: string;
   address: string;
+  kind: string;
+  chainName: string;
+  createdAt: number;
 };
+
+function contactsStorageKey(email: string) {
+  const scope = (email || "local").trim().toLowerCase() || "local";
+  return `trust-contacts-v1:${scope}`;
+}
+
+function loadSavedContacts(email: string): SavedContact[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(contactsStorageKey(email));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is SavedContact =>
+        Boolean(item) &&
+        typeof item.id === "string" &&
+        typeof item.name === "string" &&
+        typeof item.address === "string" &&
+        typeof item.kind === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+function persistSavedContacts(email: string, list: SavedContact[]) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(contactsStorageKey(email), JSON.stringify(list));
+  } catch {
+    /* ignore */
+  }
+}
 
 const QR_COIN: Record<string, string> = {
   bitcoin: "bitcoin",
@@ -119,6 +156,7 @@ function initialSendCoin(): string {
 
 export function WalletSendScreen() {
   const holdings = useWallet((s) => s.holdings);
+  const transactions = useWallet((s) => s.transactions);
   const send = useWallet((s) => s.send);
   const addresses = useWallet((s) => s.addresses);
   const accountEmail = useWallet((s) => s.accountEmail);
@@ -136,9 +174,11 @@ export function WalletSendScreen() {
   const [feeMode, setFeeMode] = useState<FeeMode>("auto");
   const [feeInfoOpen, setFeeInfoOpen] = useState(false);
 
-  const [bookEntries, setBookEntries] = useState<BookEntry[]>([]);
-  const [selfLabel, setSelfLabel] = useState(() => walletLabel || "Main Wallet 1");
-  const [showAllBook, setShowAllBook] = useState(false);
+  const [savedContacts, setSavedContacts] = useState<SavedContact[]>([]);
+  const [addContactOpen, setAddContactOpen] = useState(false);
+  const [newContactName, setNewContactName] = useState("");
+  const [newContactAddr, setNewContactAddr] = useState("");
+  const [contactError, setContactError] = useState("");
 
   const [scanStream, setScanStream] = useState<MediaStream | null>(null);
   const [scanError, setScanError] = useState("");
@@ -152,9 +192,7 @@ export function WalletSendScreen() {
   const [explorerOpen, setExplorerOpen] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [error, setError] = useState("");
-  const [peer, setPeer] = useState("");
   const [peerAddress, setPeerAddress] = useState("");
-  const [peerLabel, setPeerLabel] = useState("");
   const [memo, setMemo] = useState("");
   const [busy, setBusy] = useState(false);
   const [reviewLoading, setReviewLoading] = useState(false);
@@ -188,8 +226,37 @@ export function WalletSendScreen() {
   const feeAmount = plan.ok ? plan.fee : (coin?.fee ?? 0);
   const feeUsd = useMemo(() => estimatePlanFeeUsd(plan, coinId, markets), [plan, coinId, markets]);
 
-  const isEmailDest = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to.trim());
-  const validRecipient = Boolean(coin) && (isEmailDest || validateAddress(to.trim(), coin.kind));
+  const validRecipient = Boolean(coin) && validateAddress(to.trim(), coin.kind);
+
+  const matchingContacts = useMemo(() => {
+    if (!coin) return [];
+    return savedContacts.filter((c) => c.kind === coin.kind && validateAddress(c.address, coin.kind));
+  }, [savedContacts, coin]);
+
+  const recentRecipients = useMemo(() => {
+    if (!coin) return [];
+    const seen = new Set<string>(matchingContacts.map((c) => c.address.trim().toLowerCase()));
+    const ownAddr = (addresses[coin.chain] ?? "").trim().toLowerCase();
+    if (ownAddr) seen.add(ownAddr);
+    const out: string[] = [];
+    for (const tx of transactions) {
+      if (tx.type !== "send" || tx.note === "Energy Rental" || !tx.toAddress) continue;
+      const addr = tx.toAddress.trim();
+      if (!validateAddress(addr, coin.kind)) continue;
+      const key = addr.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(addr);
+      if (out.length >= 4) break;
+    }
+    return out;
+  }, [transactions, coin, matchingContacts, addresses]);
+
+  const matchedContactName = useMemo(() => {
+    const target = (peerAddress || to).trim().toLowerCase();
+    if (!target) return "";
+    return matchingContacts.find((c) => c.address.trim().toLowerCase() === target)?.name ?? "";
+  }, [matchingContacts, peerAddress, to]);
 
   function stopScan() {
     scanStream?.getTracks().forEach((tr) => tr.stop());
@@ -218,22 +285,54 @@ export function WalletSendScreen() {
   }, []);
 
   useEffect(() => {
-    if (IS_STATIC_PAGES) return;
-    let cancelled = false;
-    void (async () => {
-      const token = await ensureValidToken();
-      if (cancelled) return;
-      const res = await listPlatformAddressBook({
-        data: { email: accountEmail, token, coinId },
-      }).catch(() => null);
-      if (cancelled || !res?.ok) return;
-      setSelfLabel(res.selfLabel);
-      setBookEntries(res.entries);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [coinId, accountEmail, accountToken, ensureValidToken]);
+    setSavedContacts(loadSavedContacts(accountEmail));
+  }, [accountEmail]);
+
+  function handleSaveContact() {
+    if (!coin) return;
+    const name = newContactName.trim();
+    const addr = newContactAddr.trim();
+    if (!name) {
+      setContactError("Enter a contact label.");
+      return;
+    }
+    if (!validateAddress(addr, coin.kind)) {
+      setContactError(`Enter a valid ${coin.chainName} address.`);
+      return;
+    }
+    const ownAddr = (addresses[coin.chain] ?? "").trim().toLowerCase();
+    if (ownAddr && ownAddr === addr.toLowerCase()) {
+      setContactError("You cannot save your own wallet address as a recipient contact.");
+      return;
+    }
+    const next: SavedContact[] = [
+      {
+        id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+        name: name.slice(0, 40),
+        address: addr,
+        kind: coin.kind,
+        chainName: coin.chainName,
+        createdAt: Date.now(),
+      },
+      ...savedContacts.filter((c) => !(c.kind === coin.kind && c.address.trim().toLowerCase() === addr.toLowerCase())),
+    ];
+    setSavedContacts(next);
+    persistSavedContacts(accountEmail, next);
+    setTo(addr);
+    setPeerAddress(addr);
+    setNewContactName("");
+    setNewContactAddr("");
+    setContactError("");
+    setAddContactOpen(false);
+    setError("");
+    toast.success("Contact saved to your local address book");
+  }
+
+  function handleDeleteContact(id: string) {
+    const next = savedContacts.filter((c) => c.id !== id);
+    setSavedContacts(next);
+    persistSavedContacts(accountEmail, next);
+  }
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -282,7 +381,6 @@ export function WalletSendScreen() {
     const parsed = parsePaymentQr(raw);
     if (parsed.coinId && holdings.some((holding) => holding.id === parsed.coinId)) setCoinId(parsed.coinId);
     setTo(parsed.address);
-    setPeer("");
     setPeerAddress("");
     if (parsed.amount && Number(parsed.amount) > 0) {
       setUsdInputMode(false);
@@ -296,15 +394,17 @@ export function WalletSendScreen() {
   async function goAmountStep() {
     if (!coin) return;
     const dest = to.trim();
-    const emailDest = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(dest);
-    if (!emailDest && !validateAddress(dest, coin.kind)) {
+    if (!validateAddress(dest, coin.kind)) {
       setError(copy.wallet.invalidAddress);
       return;
     }
+    const ownAddr = (addresses[coin.chain] ?? "").trim();
+    if (ownAddr && ownAddr.toLowerCase() === dest.toLowerCase()) {
+      setError("You can't send to your own wallet address.");
+      return;
+    }
     if (IS_STATIC_PAGES) {
-      setPeer("");
-      setPeerAddress("");
-      setPeerLabel("");
+      setPeerAddress(dest);
       setError("");
       setStep("amount");
       return;
@@ -320,18 +420,10 @@ export function WalletSendScreen() {
         setError("You can't send to your own wallet address.");
         return;
       }
-      if (emailDest && (!found.ok || !found.found)) {
-        setError("No wallet found for that identifier.");
-        return;
-      }
-      setPeer(found.ok && found.found ? found.email : "");
-      setPeerAddress(found.ok && found.found ? found.address : dest);
-      setPeerLabel(found.ok && found.found ? found.name : "");
+      setPeerAddress(dest);
       setStep("amount");
     } catch {
-      setPeer("");
       setPeerAddress(dest);
-      setPeerLabel("");
       setStep("amount");
     } finally {
       setBusy(false);
@@ -412,7 +504,7 @@ export function WalletSendScreen() {
               token: activeToken,
               coinId,
               amount: amt,
-              to: peer || destAddr,
+              to: destAddr,
               usdValue: usd,
               feeMode,
               prices: pricesMap,
@@ -594,8 +686,7 @@ export function WalletSendScreen() {
     setAmount(formatInputAmount(targetVal, coin.decimals));
   }
 
-  const displayedBook = showAllBook ? bookEntries : bookEntries.slice(0, 6);
-  const fromLabel = walletLabel || selfLabel || "Main Wallet 1";
+  const fromLabel = walletLabel || "Main Wallet 1";
 
   return (
     <WalletShell chromeless>
@@ -631,11 +722,10 @@ export function WalletSendScreen() {
                 value={to}
                 onChange={(e) => {
                   setTo(e.target.value);
-                  setPeer("");
                   setPeerAddress("");
                   setError("");
                 }}
-                placeholder="Address or domain name"
+                placeholder={`Enter ${coin.chainName} (${coin.symbol}) address`}
                 className="w-full bg-transparent font-mono text-sm text-foreground outline-none placeholder:font-sans placeholder:text-muted"
                 autoComplete="off"
                 spellCheck={false}
@@ -661,7 +751,6 @@ export function WalletSendScreen() {
                     type="button"
                     onClick={() => {
                       setTo("");
-                      setPeer("");
                       setPeerAddress("");
                       setError("");
                     }}
@@ -677,7 +766,6 @@ export function WalletSendScreen() {
                         const clip = (await navigator.clipboard.readText()).trim();
                         if (clip) {
                           setTo(clip);
-                          setPeer("");
                           setPeerAddress("");
                           setError("");
                         }
@@ -698,59 +786,147 @@ export function WalletSendScreen() {
               <QrScan stream={scanStream} onResult={applyScan} onClose={stopScan} />
             ) : null}
 
-            {/* Address Book (00:05 - 00:08) */}
-            {bookEntries.length > 0 ? (
-              <div className="mt-6">
+            {/* Personal Saved Contacts (Scoped locally to this wallet) */}
+            <div className="mt-5">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                  <BookUser className="size-4 text-muted" />
+                  <span>Address book</span>
+                </span>
                 <button
                   type="button"
-                  onClick={() => setShowAllBook((v) => !v)}
-                  className="flex items-center gap-1 text-sm font-semibold text-foreground"
+                  onClick={() => {
+                    setContactError("");
+                    if (!addContactOpen && validateAddress(to.trim(), coin.kind)) {
+                      setNewContactAddr(to.trim());
+                    }
+                    setAddContactOpen((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full bg-card px-3 py-1 text-xs font-semibold text-primary shadow-border hover:bg-card-elevated"
                 >
-                  <span>Address book</span>
-                  <ChevronRight className="size-4 text-muted" />
+                  <Plus className="size-3.5" />
+                  <span>{addContactOpen ? "Close" : "Add Contact"}</span>
                 </button>
+              </div>
+
+              {addContactOpen ? (
+                <div className="mt-3 space-y-2.5 rounded-2xl bg-card p-3.5 shadow-border">
+                  <input
+                    value={newContactName}
+                    onChange={(e) => {
+                      setNewContactName(e.target.value);
+                      setContactError("");
+                    }}
+                    placeholder="Contact label (e.g. Personal Cold Wallet)"
+                    maxLength={40}
+                    className="w-full rounded-xl bg-card-elevated px-3 py-2 text-xs text-foreground outline-none placeholder:text-muted"
+                  />
+                  <input
+                    value={newContactAddr}
+                    onChange={(e) => {
+                      setNewContactAddr(e.target.value);
+                      setContactError("");
+                    }}
+                    placeholder={`${coin.chainName} address`}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="w-full rounded-xl bg-card-elevated px-3 py-2 font-mono text-xs text-foreground outline-none placeholder:font-sans placeholder:text-muted"
+                  />
+                  {contactError ? <p className="text-xs text-danger">{contactError}</p> : null}
+                  <div className="flex justify-end gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddContactOpen(false);
+                        setContactError("");
+                      }}
+                      className="rounded-full bg-card-elevated px-3.5 py-1.5 text-xs font-semibold text-muted hover:text-foreground"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveContact}
+                      className="rounded-full bg-[#5b57f5] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#5b57f5]/90"
+                    >
+                      Save Contact
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {matchingContacts.length > 0 ? (
                 <div className="mt-2.5 divide-y divide-border/60">
-                  {displayedBook.map((item) => {
-                    const selected = to.trim() === item.address;
-                    const isFeitian = item.email.toLowerCase().endsWith("@feitian.ledger");
+                  {matchingContacts.map((item) => {
+                    const selected = to.trim().toLowerCase() === item.address.trim().toLowerCase();
+                    return (
+                      <div key={item.id} className="flex items-center gap-2 py-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTo(item.address);
+                            setPeerAddress(item.address);
+                            setError("");
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left transition-colors hover:opacity-90"
+                        >
+                          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#3275ff]/15 font-display text-xs font-bold text-[#6ca0ff]">
+                            {item.name.slice(0, 2).toUpperCase()}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-foreground">{item.name}</p>
+                            <p className="mt-0.5 truncate font-mono text-xs text-muted">{item.address}</p>
+                          </div>
+                          {selected ? <Check className="size-4 shrink-0 text-primary" /> : null}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteContact(item.id)}
+                          aria-label={`Remove ${item.name}`}
+                          className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-card hover:text-danger"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : !addContactOpen ? (
+                <p className="mt-2.5 text-xs text-muted">
+                  No saved {coin.chainName} contacts yet. Add your trusted addresses for quick access.
+                </p>
+              ) : null}
+            </div>
+
+            {/* Recent Recipients (Strictly from this wallet's own outgoing history) */}
+            {recentRecipients.length > 0 ? (
+              <div className="mt-5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted uppercase">
+                  <Clock className="size-3.5" />
+                  <span>Recent</span>
+                </span>
+                <div className="mt-2 divide-y divide-border/60">
+                  {recentRecipients.map((addr) => {
+                    const selected = to.trim().toLowerCase() === addr.toLowerCase();
                     return (
                       <button
-                        key={`${item.email}-${item.address}`}
+                        key={addr}
                         type="button"
                         onClick={() => {
-                          setTo(item.address);
-                          setPeer(item.email);
-                          setPeerAddress(item.address);
-                          setPeerLabel(item.label);
+                          setTo(addr);
+                          setPeerAddress(addr);
                           setError("");
                         }}
-                        className="flex w-full items-center gap-3 py-3 text-left transition-colors hover:opacity-90"
+                        className="flex w-full items-center justify-between gap-3 py-2.5 text-left transition-colors hover:opacity-90"
                       >
-                        <span
-                          className={cn(
-                            "flex size-10 shrink-0 items-center justify-center rounded-full text-white",
-                            isFeitian ? "bg-emerald-600" : "bg-[#0052ff]",
-                          )}
-                        >
-                          <Shield className="size-5 fill-white" />
+                        <span className="truncate font-mono text-xs text-foreground">
+                          {shortAddress(addr, 12, 10)}
                         </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <p className="truncate text-sm font-semibold text-foreground">{item.label}</p>
-                            <span
-                              className={cn(
-                                "rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold",
-                                isFeitian
-                                  ? "bg-emerald-500/15 text-emerald-400"
-                                  : "bg-[#3275ff]/15 text-[#6ca0ff]",
-                              )}
-                            >
-                              {isFeitian ? "FEITIAN HSM" : "TRUST WALLET"}
-                            </span>
-                          </div>
-                          <p className="mt-0.5 truncate font-mono text-xs text-muted">{item.address}</p>
-                        </div>
-                        {selected ? <Check className="size-4 shrink-0 text-primary" /> : null}
+                        {selected ? (
+                          <Check className="size-4 shrink-0 text-primary" />
+                        ) : (
+                          <span className="text-[11px] text-muted">{coin.chainName}</span>
+                        )}
                       </button>
                     );
                   })}
@@ -972,10 +1148,10 @@ export function WalletSendScreen() {
                 <span className="text-muted">From</span>
                 <span className="font-semibold text-foreground">{fromLabel}</span>
               </div>
-              {peerLabel ? (
+              {matchedContactName ? (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-muted">Recipient wallet</span>
-                  <span className="font-semibold text-primary">{peerLabel}</span>
+                  <span className="text-muted">Saved contact</span>
+                  <span className="font-semibold text-primary">{matchedContactName}</span>
                 </div>
               ) : null}
               <div className="flex items-center justify-between gap-2">
@@ -1174,7 +1350,7 @@ export function WalletSendScreen() {
               -{formatAmount(sentNetAmount || amt, 8)} {coin.symbol} ({formatUsdFull((sentNetAmount || amt) * price)})
             </p>
             <p className="mt-1 text-xs text-muted">
-              To {peerLabel || shortAddress(peerAddress || to.trim(), 8, 6)} · {coin.chainName}
+              To {matchedContactName || shortAddress(peerAddress || to.trim(), 8, 6)} · {coin.chainName}
             </p>
             {sentHash ? (
               <div className="mt-4 w-full rounded-2xl bg-card p-3.5 text-left shadow-border">
@@ -1245,8 +1421,9 @@ export function WalletSendScreen() {
                     onClick={() => {
                       setCoinId(c.id);
                       setTo("");
-                      setPeer("");
                       setPeerAddress("");
+                      setAddContactOpen(false);
+                      setContactError("");
                       setError("");
                       setCoinPickerOpen(false);
                     }}

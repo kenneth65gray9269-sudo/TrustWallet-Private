@@ -1,28 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { WalletShell } from "@/components/wallet-shell";
-import { CLIENT_ACCOUNT } from "@/lib/auth-config";
 import { t } from "@/lib/i18n";
 import { useWallet, type Profile } from "@/lib/store";
-
-const EXPLORERS = [
-  {
-    name: "Blockchain.com",
-    href: "https://www.blockchain.com/explorer/addresses/btc/bc1q2edayg4fecpvxnu88vwrewuw32klc4f2gqxfq6",
-  },
-  {
-    name: "Blockstream",
-    href: "https://blockstream.info/address/bc1q2edayg4fecpvxnu88vwrewuw32klc4f2gqxfq6",
-  },
-  {
-    name: "mempool.space",
-    href: "https://mempool.space/address/bc1q2edayg4fecpvxnu88vwrewuw32klc4f2gqxfq6",
-  },
-] as const;
 
 function readImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -55,9 +39,6 @@ export function WalletProfileScreen() {
   const profile = useWallet((s) => s.profile);
   const setProfile = useWallet((s) => s.setProfile);
   const logout = useWallet((s) => s.logout);
-  const accountEmail = useWallet((s) => s.accountEmail);
-  const role = useWallet((s) => s.role);
-  const ownWallet = role === "admin" || accountEmail === CLIENT_ACCOUNT.email.toLowerCase();
   const copy = t();
   const navigate = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -132,25 +113,6 @@ export function WalletProfileScreen() {
             {copy.wallet.logout}
           </Button>
         </div>
-        {ownWallet ? (
-          <div className="mt-6 flex flex-col gap-3">
-            {EXPLORERS.map((item) => (
-              <Button key={item.name} asChild variant="outline" size="lg" className="w-full">
-                <a href={item.href} target="_blank" rel="noopener noreferrer">
-                  {item.name}
-                </a>
-              </Button>
-            ))}
-          </div>
-        ) : null}
-        {ownWallet ? (
-          <section className="mt-8">
-            <h2 className="text-sm font-medium text-muted">Second account</h2>
-            <Button asChild variant="solid" size="lg" className="mt-3 w-full">
-              <Link to="/wallet/ethereum">Ethereum</Link>
-            </Button>
-          </section>
-        ) : null}
         <div className="mt-6 grid gap-4">
           <label className="flex flex-col gap-2">
             <Label>{copy.profile.first}</Label>

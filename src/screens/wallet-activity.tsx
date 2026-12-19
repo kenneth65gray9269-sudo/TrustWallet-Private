@@ -207,7 +207,7 @@ export function WalletActivityScreen() {
                           </div>
 
                           <div className="mt-0.5 flex items-center justify-between text-xs text-muted">
-                            <span className="truncate font-mono">{addrLine || "Platform transfer"}</span>
+                            <span className="truncate font-mono">{addrLine || tx.network || coin?.chainName || "On-chain"}</span>
                             {tx.status === "pending" && tx.settlesAt ? (
                               <span className="text-warning">{formatDuration(Math.max(0, tx.settlesAt - now))}</span>
                             ) : null}
