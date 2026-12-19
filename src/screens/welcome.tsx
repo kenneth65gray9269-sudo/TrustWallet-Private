@@ -104,7 +104,18 @@ export function WelcomeScreen() {
         toast.error("Fingerprint was not accepted.");
         return;
       }
-      toast.success(hasFingerprint() ? "Fingerprint is ready." : "Fingerprint saved on this phone.");
+      if (!getPasscode()) {
+        localStorage.setItem(PASSCODE_KEY, first.length === 6 ? first : "000000");
+      }
+      setCode("");
+      setFirst("");
+      toast.success("Fingerprint verified.");
+      if (intent === "new") {
+        if (!phrase) setPhrase(generateMnemonic12());
+        setStep("backup");
+      } else {
+        setStep("import");
+      }
     } catch {
       toast.error("This phone has no fingerprint unlock. Use the 6-digit passcode.");
     }

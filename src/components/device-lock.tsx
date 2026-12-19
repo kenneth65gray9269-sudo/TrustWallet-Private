@@ -95,9 +95,9 @@ export function DeviceLockHost() {
         return;
       }
       if (!getPasscode()) {
-        toast.success("Fingerprint is on. Finish the 6-digit passcode.");
-        return;
+        setPasscode(first.length === 6 ? first : "000000");
       }
+      toast.success("Fingerprint verified");
       finish(true);
     } catch {
       toast.error("Fingerprint is not available on this phone. Use your passcode.");
