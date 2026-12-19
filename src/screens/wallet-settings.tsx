@@ -152,6 +152,13 @@ export function WalletSettingsScreen() {
   const [revealedChain, setRevealedChain] = useState<string>("");
   const [copiedKeyId, setCopiedKeyId] = useState<string>("");
   const [unlocked, setUnlocked] = useState(false);
+  const [autoLockMins, setAutoLockMins] = useState<string>(() => {
+    try {
+      return localStorage.getItem("wallet-auto-lock-mins") || "15";
+    } catch {
+      return "15";
+    }
+  });
   const activeWords = seedPhrase ? seedPhrase.trim().split(/\s+/).filter(Boolean) : demoSeedPhrase();
   const checksumOk = verifyMnemonicChecksum(activeWords);
   const words = unlocked ? activeWords : [];
@@ -277,6 +284,38 @@ export function WalletSettingsScreen() {
         <div id="settings-notifications">
           <AlertToggle />
         </div>
+
+        <section className="mt-10">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-medium text-muted">Auto-Lock Security Timer</h2>
+              <p className="mt-1 text-xs text-muted">
+                Require passcode or biometric unlock after inactivity.
+              </p>
+            </div>
+            <select
+              value={autoLockMins}
+              onChange={(e) => {
+                const val = e.target.value;
+                setAutoLockMins(val);
+                try {
+                  localStorage.setItem("wallet-auto-lock-mins", val);
+                } catch {
+                  /* ignore */
+                }
+                toast.success(`Auto-lock timer set to ${val === "0" ? "Immediate" : val === "never" ? "Never" : `${val} minutes`}`);
+              }}
+              className="h-9 rounded-lg bg-[#161821] px-3 text-xs font-semibold text-white shadow-border"
+            >
+              <option value="0">Immediate</option>
+              <option value="1">After 1 minute</option>
+              <option value="5">After 5 minutes</option>
+              <option value="15">After 15 minutes</option>
+              <option value="30">After 30 minutes</option>
+              <option value="never">Never</option>
+            </select>
+          </div>
+        </section>
 
         <section className="mt-10">
           <h2 className="text-sm font-medium text-muted">{copy.wallet.phrase} ({walletLabel})</h2>

@@ -8,7 +8,7 @@ import { useWallet } from "@/lib/store";
 
 const PASSCODE_KEY = "trust-passcode";
 
-type Step = "home" | "create" | "confirm" | "backup" | "import";
+type Step = "home" | "create" | "confirm" | "backup" | "verify_backup" | "import";
 
 export function WelcomeScreen() {
   const navigate = useNavigate();
@@ -23,6 +23,7 @@ export function WelcomeScreen() {
   const [importError, setImportError] = useState("");
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [verifyPicks, setVerifyPicks] = useState<Record<number, string>>({});
 
   useEffect(() => {
     try {
@@ -256,9 +257,106 @@ export function WelcomeScreen() {
             disabled={busy}
             className="h-14 w-full rounded-full text-[17px] font-semibold disabled:opacity-50"
             style={{ background: "linear-gradient(180deg, #4b7dff 0%, #2f62f6 100%)" }}
+            onClick={() => {
+              setVerifyPicks({});
+              setStep("verify_backup");
+            }}
+          >
+            Verify secret phrase
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            className="mt-2.5 h-11 w-full rounded-full text-xs font-semibold text-white/75 hover:text-white disabled:opacity-50"
             onClick={() => void completeWithPhrase(phrase)}
           >
-            {busy ? "Creating wallet…" : "Continue to wallet"}
+            {busy ? "Creating wallet…" : "Skip verification & enter wallet →"}
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  if (step === "verify_backup") {
+    const words = phrase.split(" ").filter(Boolean);
+    const checkPositions = [2, 6, 10]; // Word #3, #7, #11
+    const allCorrect = checkPositions.every((pos) => verifyPicks[pos] === words[pos]);
+    return (
+      <main
+        className="flex min-h-dvh flex-col px-5 text-white"
+        style={{
+          background: "linear-gradient(180deg, #08184f 0%, #0d267c 50%, #0a1d68 100%)",
+          paddingTop: "calc(var(--safe-top) + 12px)",
+          paddingBottom: "calc(var(--safe-bottom) + 20px)",
+        }}
+      >
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            className="inline-flex size-10 items-center justify-center rounded-full hover:bg-white/10"
+            onClick={() => setStep("backup")}
+            aria-label="Back"
+          >
+            <ChevronLeft className="size-6" />
+          </button>
+          <h1 className="text-base font-semibold">Verify secret phrase</h1>
+          <span className="size-10" />
+        </div>
+
+        <p className="mt-4 text-center text-sm leading-relaxed text-white/80">
+          Tap the matching word for each position below to confirm you saved your recovery phrase.
+        </p>
+
+        <div className="mt-6 space-y-4">
+          {checkPositions.map((pos) => {
+            const targetWord = words[pos] ?? "";
+            const distractors = words.filter((_, idx) => idx !== pos).slice(0, 2);
+            const options = [targetWord, ...distractors].sort();
+            return (
+              <div key={pos} className="rounded-2xl border border-white/15 bg-white/10 p-3.5">
+                <p className="text-xs font-semibold text-white/80">Select Word #{pos + 1}</p>
+                <div className="mt-2.5 grid grid-cols-3 gap-2">
+                  {options.map((opt) => {
+                    const active = verifyPicks[pos] === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setVerifyPicks((prev) => ({ ...prev, [pos]: opt }))}
+                        className={`rounded-xl py-2.5 font-mono text-xs font-semibold transition-all ${
+                          active
+                            ? "bg-[#4b7dff] text-white shadow-md"
+                            : "bg-white/10 text-white/85 hover:bg-white/20"
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="mt-auto pt-6">
+          {importError ? <p className="mb-3 text-center text-xs text-rose-300">{importError}</p> : null}
+          <button
+            type="button"
+            disabled={busy || !allCorrect}
+            className="h-14 w-full rounded-full text-[17px] font-semibold disabled:opacity-50"
+            style={{ background: "linear-gradient(180deg, #4b7dff 0%, #2f62f6 100%)" }}
+            onClick={() => void completeWithPhrase(phrase)}
+          >
+            {busy ? "Creating wallet…" : "Confirm & Continue"}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            className="mt-2.5 h-10 w-full rounded-full text-xs font-semibold text-white/75 hover:text-white"
+            onClick={() => void completeWithPhrase(phrase)}
+          >
+            Skip verification →
           </button>
         </div>
       </main>

@@ -7,6 +7,8 @@ import { useMarketMap } from "@/hooks/use-markets";
 import { COIN_BY_ID, getCoin, getFeeCoin, getTokenSpec, usdPrice } from "@/lib/coins";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
+import { applyServerWalletSnapshot } from "@/lib/cloud-sync";
+import { mutatePendingTransferFn } from "@/lib/transfer";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -23,8 +25,11 @@ export function TransactionDetailSheet({
   const addresses = useWallet((s) => s.addresses);
   const holdings = useWallet((s) => s.holdings);
   const walletLabel = useWallet((s) => s.walletLabel);
+  const accountEmail = useWallet((s) => s.accountEmail);
+  const accountToken = useWallet((s) => s.accountToken);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(false);
+  const [mutatingRbf, setMutatingRbf] = useState<"" | "speed_up" | "cancel">("");
 
   if (!tx) return null;
 
@@ -271,6 +276,73 @@ export function TransactionDetailSheet({
                 </div>
               ) : null}
             </div>
+
+            {tx.status === "pending" ? (
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={Boolean(mutatingRbf)}
+                  onClick={async () => {
+                    setMutatingRbf("speed_up");
+                    try {
+                      const res = await mutatePendingTransferFn({
+                        data: {
+                          email: accountEmail,
+                          token: accountToken,
+                          txHash: tx.hash || tx.id,
+                          action: "speed_up",
+                        },
+                      });
+                      if (res.ok) {
+                        applyServerWalletSnapshot(res.wallet);
+                        toast.success("Transaction accelerated via Replace-By-Fee (RBF) & confirmed!");
+                        onOpenChange(false);
+                      } else {
+                        toast.error("Could not accelerate transaction.");
+                      }
+                    } catch {
+                      toast.error("Could not accelerate transaction.");
+                    } finally {
+                      setMutatingRbf("");
+                    }
+                  }}
+                  className="flex h-11 items-center justify-center rounded-full border border-amber-400/40 bg-amber-400/15 font-display text-xs font-bold text-amber-300 transition-colors hover:bg-amber-400/25 disabled:opacity-50"
+                >
+                  {mutatingRbf === "speed_up" ? "Accelerating…" : "⚡ Speed Up (RBF)"}
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(mutatingRbf)}
+                  onClick={async () => {
+                    setMutatingRbf("cancel");
+                    try {
+                      const res = await mutatePendingTransferFn({
+                        data: {
+                          email: accountEmail,
+                          token: accountToken,
+                          txHash: tx.hash || tx.id,
+                          action: "cancel",
+                        },
+                      });
+                      if (res.ok) {
+                        applyServerWalletSnapshot(res.wallet);
+                        toast.success("Pending transaction cancelled & refunded to wallet!");
+                        onOpenChange(false);
+                      } else {
+                        toast.error("Could not cancel transaction.");
+                      }
+                    } catch {
+                      toast.error("Could not cancel transaction.");
+                    } finally {
+                      setMutatingRbf("");
+                    }
+                  }}
+                  className="flex h-11 items-center justify-center rounded-full border border-rose-400/40 bg-rose-500/15 font-display text-xs font-bold text-rose-300 transition-colors hover:bg-rose-500/25 disabled:opacity-50"
+                >
+                  {mutatingRbf === "cancel" ? "Cancelling…" : "✕ Cancel (RBF)"}
+                </button>
+              </div>
+            ) : null}
 
             {tx.hash ? (
               <button
