@@ -1471,7 +1471,7 @@ export function WalletSendScreen() {
                   </div>
                 </div>
 
-                {/* Section 3: Network fee ⓘ + 5% Discount Pill (sub_110.2s.jpg) */}
+                {/* Section 3: Network fee ⓘ (Per-Chain Authentic Gas Model) */}
                 <div className="mt-4">
                   <div className="flex items-center justify-between">
                     <button
@@ -1479,23 +1479,24 @@ export function WalletSendScreen() {
                       onClick={() => setFeeInfoOpen((v) => !v)}
                       className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-white"
                     >
-                      <span>Network fee</span>
+                      <span>{coin.kind === "btc" || coin.kind === "ltc" || coin.kind === "doge" ? "Miner fee" : "Network fee"}</span>
                       <Info className="size-3.5" />
                     </button>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[#133227] px-2.5 py-0.5 text-[11px] font-semibold text-[#28c780]">
-                      <DollarSign className="size-3 rounded-full border border-[#28c780] p-0.5" />
-                      <span>5% Discount</span>
-                    </span>
+                    {coin.id === "tether" || coin.feeCoinId !== coin.id ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#133227] px-2.5 py-0.5 text-[11px] font-semibold text-[#28c780]">
+                        <DollarSign className="size-3 rounded-full border border-[#28c780] p-0.5" />
+                        <span>5% Discount</span>
+                      </span>
+                    ) : tokenSpec?.gasModel ? (
+                      <span className="rounded-full bg-[#1b1d28] px-2.5 py-0.5 font-mono text-[10px] font-medium text-zinc-400">
+                        {tokenSpec.gasModel}
+                      </span>
+                    ) : null}
                   </div>
 
                   <div
-                    onClick={() => {
-                      if (coin.id === "tether") setFeeInfoOpen((v) => !v);
-                    }}
-                    className={cn(
-                      "mt-2 rounded-2xl bg-[#1b1d28] p-4",
-                      coin.id === "tether" && "cursor-pointer hover:bg-[#212432]",
-                    )}
+                    onClick={() => setFeeInfoOpen((v) => !v)}
+                    className="mt-2 cursor-pointer rounded-2xl bg-[#1b1d28] p-4 transition-colors hover:bg-[#212432]"
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3">
@@ -1509,18 +1510,24 @@ export function WalletSendScreen() {
                           <p className="text-sm font-semibold text-zinc-200">
                             {plan.ok && plan.feeMethod === "tronify"
                               ? "USDT · Energy Rental"
-                              : reviewFeeCoin.symbol}
+                              : plan.ok && coin.feeCoinId !== coin.id && plan.feeCoin.id === coin.id
+                                ? `${coin.symbol} · FlexGas`
+                                : reviewFeeCoin.symbol}
                           </p>
-                          {plan.ok && plan.feeMethod === "tronify" ? (
-                            <p className="text-[11px] text-[#28c780]">0 TRX network fee · Tronify Energy</p>
-                          ) : null}
+                          <p className="font-mono text-[11px] text-zinc-400">
+                            {plan.ok && plan.feeMethod === "tronify" ? (
+                              <span className="font-sans text-[#28c780]">0 TRX network fee · Tronify Energy</span>
+                            ) : (
+                              plan.ok ? plan.feeBreakdown : tokenSpec?.gasModel
+                            )}
+                          </p>
                         </div>
                       </div>
 
                       <div className="text-right tabular">
                         <p className="text-sm font-bold text-white">{formatUsdFull(reviewFeeUsd)}</p>
                         <p className="mt-0.5 text-xs text-zinc-400">
-                          {formatAmount(reviewFeeAmt, 6)} {reviewFeeCoin.symbol}
+                          {formatAmount(reviewFeeAmt, 8)} {reviewFeeCoin.symbol}
                         </p>
                       </div>
                     </div>
@@ -1563,7 +1570,7 @@ export function WalletSendScreen() {
                       </div>
                     ) : null}
 
-                    {feeInfoOpen && plan.ok ? (
+                    {plan.ok ? (
                       <p className="mt-2.5 flex items-start gap-2 border-t border-white/8 pt-2.5 text-xs leading-relaxed text-zinc-300">
                         <Lightbulb className="mt-0.5 size-3.5 shrink-0 text-[#9f8fff]" />
                         <span>{describeChainFee(coin, plan)}</span>
