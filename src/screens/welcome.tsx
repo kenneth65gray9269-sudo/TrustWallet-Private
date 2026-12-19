@@ -189,15 +189,6 @@ export function WelcomeScreen() {
             </a>
             .
           </p>
-          <div className="mt-4 text-center">
-            <button
-              type="button"
-              className="text-xs font-medium text-white/60 hover:text-white"
-              onClick={() => void navigate({ to: "/login" })}
-            >
-              Admin console
-            </button>
-          </div>
         </div>
       </main>
     );

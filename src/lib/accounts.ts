@@ -37,7 +37,7 @@ export const listAccounts = createServerFn({ method: "POST" })
   });
 
 export const removeAccount = createServerFn({ method: "POST" })
-  .validator(z.object({ proof: z.string().max(200), email: z.string().max(80) }))
+  .validator(z.object({ proof: z.string().max(200), email: z.string().max(160) }))
   .handler(async ({ data }) => {
     if (data.proof !== ADMIN_ACCOUNT.password) return { ok: false as const };
     const { deleteAccount } = await import("./accounts-send");

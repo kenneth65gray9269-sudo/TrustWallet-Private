@@ -89,7 +89,8 @@ export function WalletShell({
           <div className="pointer-events-auto inline-flex items-center gap-2.5 rounded-full border border-white/10 bg-[#1e2026]/95 px-4 py-2 text-sm font-medium text-white shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur-md">
             {bannerCoin ? <CoinIcon id={bannerCoin.id} symbol={bannerCoin.symbol} size={20} /> : null}
             <span>
-              Sending {formatAmount(banner.amount, 8)} {banner.symbol}
+              {banner.direction === "received" ? "Received +" : "Sent "}
+              {formatAmount(banner.amount, 8)} {banner.symbol}
             </span>
           </div>
         </div>

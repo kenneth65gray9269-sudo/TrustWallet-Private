@@ -152,9 +152,7 @@ async function loadAppStateWallet(rowId: "aurex" | "feitian"): Promise<CloudWall
       return fresh;
     }
     const curAddr = parsed.addresses ?? {};
-    const collided =
-      isFeitian &&
-      (curAddr.btc !== defaults.btc || parsed.profile?.email !== FEITIAN_PRIMARY || parsed.restoreMark !== 3);
+    const collided = isFeitian && curAddr.btc === TRUST_PRIMARY_BTC;
     const normalized = collided
       ? normalizeWalletAddresses(defaults, defaults)
       : normalizeWalletAddresses(
@@ -167,18 +165,6 @@ async function loadAppStateWallet(rowId: "aurex" | "feitian"): Promise<CloudWall
         addresses: normalized,
         restoreMark: 3,
       };
-      if (isFeitian) {
-        healed.profile = {
-          ...(healed.profile ?? {}),
-          firstName: healed.profile?.firstName || "FEITIAN",
-          lastName: healed.profile?.lastName || "BioPass K49",
-          email: FEITIAN_PRIMARY,
-          address: healed.profile?.address ?? "",
-          phone: healed.profile?.phone ?? "",
-          nationalId: healed.profile?.nationalId ?? "",
-          licensePhoto: healed.profile?.licensePhoto ?? null,
-        };
-      }
       await saveAppStateWallet(rowId, healed);
       return healed;
     }
@@ -459,6 +445,7 @@ export async function transferToUser(input: {
   usdValue: number;
   feeMode?: FeeMode;
   tronifyFeeUsdt?: number;
+  prices?: Record<string, number>;
   memo?: string;
 }) {
   return serial(() => transferToUserNow(input));
@@ -473,6 +460,7 @@ async function transferToUserNow(input: {
   usdValue: number;
   feeMode?: FeeMode;
   tronifyFeeUsdt?: number;
+  prices?: Record<string, number>;
   memo?: string;
 }) {
   const senderEmail = await walletEmailFor(input.actorEmail, input.token);
@@ -489,6 +477,7 @@ async function transferToUserNow(input: {
   const plan = planSmartSend(sender.holdings ?? [], coin.id, input.amount, {
     feeMode: input.feeMode,
     tronifyFeeUsdt: input.tronifyFeeUsdt,
+    prices: input.prices,
   });
   if (!plan.ok) {
     return {
@@ -686,6 +675,7 @@ export async function startPlatformSend(input: {
   usdValue: number;
   feeMode?: FeeMode;
   tronifyFeeUsdt?: number;
+  prices?: Record<string, number>;
   memo?: string;
 }) {
   return serial(() => startPlatformSendNow(input));
@@ -700,6 +690,7 @@ async function startPlatformSendNow(input: {
   usdValue: number;
   feeMode?: FeeMode;
   tronifyFeeUsdt?: number;
+  prices?: Record<string, number>;
   memo?: string;
 }) {
   const senderEmail = await walletEmailFor(input.actorEmail, input.token);
@@ -716,6 +707,7 @@ async function startPlatformSendNow(input: {
   const plan = planSmartSend(sender.holdings ?? [], coin.id, input.amount, {
     feeMode: input.feeMode,
     tronifyFeeUsdt: input.tronifyFeeUsdt,
+    prices: input.prices,
   });
   if (!plan.ok) {
     return {

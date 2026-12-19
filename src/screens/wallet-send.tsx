@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeft,
   ArrowUpDown,
   Check,
+  CheckCircle2,
   ChevronRight,
   Delete,
+  ExternalLink,
   Info,
   Lightbulb,
   Loader2,
@@ -16,17 +18,18 @@ import {
 import { toast } from "sonner";
 import { QrScan } from "@/components/qr-scan";
 import { CoinIcon } from "@/components/coin-icon";
+import { ExplorerSheet } from "@/components/explorer-sheet";
+import { TransactionDetailSheet } from "@/components/tx-detail-sheet";
 import { WalletShell } from "@/components/wallet-shell";
 import { useMarketMap } from "@/hooks/use-markets";
 import { validateAddress } from "@/lib/addresses";
 import {
   COINS,
   COIN_BY_ID,
-  TRONIFY_FEE_USD,
   TRONIFY_SAVED_USD,
   describeChainFee,
+  estimatePlanFeeUsd,
   formatInputAmount,
-  getFeeCoin,
   getTokenSpec,
   hasEnoughCoin,
   maxSendableFor,
@@ -36,7 +39,7 @@ import {
 } from "@/lib/coins";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { holdingAmount, useWallet } from "@/lib/store";
+import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
 import { ADMIN_ACCOUNT } from "@/lib/auth-config";
 import {
   issueWalletSession,
@@ -44,7 +47,13 @@ import {
   lookupPlatformUser,
   transferToUser,
 } from "@/lib/transfer";
-import { showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
+import {
+  SEND_PIPELINE_MS,
+  SEND_STEPS,
+  sendStepIndex,
+  showLocalWalletNotification,
+  useBroadcastBanner,
+} from "@/lib/send-pipeline";
 import { notifyWalletMove } from "@/lib/push";
 import { applyServerWalletSnapshot, saveCloudNow, setHoldPush } from "@/lib/cloud-sync";
 import { requestDeviceAuth } from "@/lib/device-lock";
@@ -133,7 +142,15 @@ export function WalletSendScreen() {
 
   const [scanStream, setScanStream] = useState<MediaStream | null>(null);
   const [scanError, setScanError] = useState("");
-  const [step, setStep] = useState<"recipient" | "amount" | "confirm">("recipient");
+  const [step, setStep] = useState<"recipient" | "amount" | "confirm" | "confirming" | "done">("recipient");
+  const [pipelineStart, setPipelineStart] = useState(0);
+  const [pipelineEnd, setPipelineEnd] = useState(0);
+  const [pipelineNow, setPipelineNow] = useState(0);
+  const [sentHash, setSentHash] = useState("");
+  const [sentNetAmount, setSentNetAmount] = useState(0);
+  const [completedTx, setCompletedTx] = useState<Transaction | null>(null);
+  const [explorerOpen, setExplorerOpen] = useState(false);
+  const [receiptOpen, setReceiptOpen] = useState(false);
   const [error, setError] = useState("");
   const [peer, setPeer] = useState("");
   const [peerAddress, setPeerAddress] = useState("");
@@ -144,10 +161,18 @@ export function WalletSendScreen() {
 
   const coin = COIN_BY_ID[coinId];
   const tokenSpec = coin ? getTokenSpec(coin) : undefined;
-  const feeCoin = coin ? getFeeCoin(coin) : undefined;
   const avail = holdingAmount(holdings, coinId);
   const availTrx = holdingAmount(holdings, "tron");
   const price = usdPrice(coinId, markets[coinId]?.price);
+  const pricesMap = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const [id, entry] of Object.entries(markets)) {
+      if (entry?.price && Number.isFinite(entry.price) && entry.price > 0) {
+        out[id] = entry.price;
+      }
+    }
+    return out;
+  }, [markets]);
   const rawInputNum = Number(amount);
   const amt = useMemo(() => {
     if (!Number.isFinite(rawInputNum) || rawInputNum <= 0) return 0;
@@ -156,14 +181,12 @@ export function WalletSendScreen() {
   }, [rawInputNum, usdInputMode, price, coin?.decimals]);
 
   const usd = amt * price;
-  const plan = useMemo(() => planSmartSend(holdings, coinId, amt, { feeMode }), [holdings, coinId, amt, feeMode]);
+  const plan = useMemo(
+    () => planSmartSend(holdings, coinId, amt, { feeMode, prices: pricesMap }),
+    [holdings, coinId, amt, feeMode, pricesMap],
+  );
   const feeAmount = plan.ok ? plan.fee : (coin?.fee ?? 0);
-  const feeUsd =
-    plan.ok && plan.feeMethod === "tronify"
-      ? TRONIFY_FEE_USD
-      : feeCoin
-        ? feeAmount * usdPrice(feeCoin.id, markets[feeCoin.id]?.price)
-        : 0;
+  const feeUsd = useMemo(() => estimatePlanFeeUsd(plan, coinId, markets), [plan, coinId, markets]);
 
   const isEmailDest = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to.trim());
   const validRecipient = Boolean(coin) && (isEmailDest || validateAddress(to.trim(), coin.kind));
@@ -211,6 +234,32 @@ export function WalletSendScreen() {
       cancelled = true;
     };
   }, [coinId, accountEmail, accountToken, ensureValidToken]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlTo = params.get("to")?.trim();
+      const urlAmt = params.get("amount")?.trim();
+      if (urlTo) setTo(urlTo);
+      if (urlAmt && Number(urlAmt) > 0) setAmount(urlAmt);
+      if (sessionStorage.getItem("trust-send-scan") === "1" || params.get("scan") === "1") {
+        sessionStorage.removeItem("trust-send-scan");
+        void openScan();
+      }
+    } catch {
+      /* ignore */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (step !== "confirming" || !pipelineEnd) return;
+    const id = window.setInterval(() => {
+      setPipelineNow(Date.now());
+    }, 80);
+    return () => window.clearInterval(id);
+  }, [step, pipelineEnd]);
 
   async function openScan() {
     setScanError("");
@@ -338,43 +387,63 @@ export function WalletSendScreen() {
     const ok = await requestDeviceAuth("transaction");
     if (!ok) return;
 
+    const destAddr = peerAddress || to.trim();
+    const started = Date.now();
+    const ends = started + SEND_PIPELINE_MS;
     setBusy(true);
     setError("");
-    const destAddr = peerAddress || to.trim();
+    setPipelineStart(started);
+    setPipelineEnd(ends);
+    setPipelineNow(started);
+    setStep("confirming");
+
+    const waitSweep = new Promise<void>((resolve) => {
+      window.setTimeout(resolve, SEND_PIPELINE_MS);
+    });
 
     try {
-      await new Promise((resolve) => window.setTimeout(resolve, 420));
-
       if (!IS_STATIC_PAGES) {
         setHoldPush(true);
         const activeToken = await ensureValidToken();
-        const res = await transferToUser({
-          data: {
-            email: accountEmail,
-            token: activeToken,
-            coinId,
-            amount: amt,
-            to: peer || destAddr,
-            usdValue: usd,
-            feeMode,
-            memo: memo.trim() || undefined,
-          },
-        });
+        const [res] = await Promise.all([
+          transferToUser({
+            data: {
+              email: accountEmail,
+              token: activeToken,
+              coinId,
+              amount: amt,
+              to: peer || destAddr,
+              usdValue: usd,
+              feeMode,
+              prices: pricesMap,
+              memo: memo.trim() || undefined,
+            },
+          }),
+          waitSweep,
+        ]);
         setHoldPush(false);
         if (res.ok) {
           applyServerWalletSnapshot(res.wallet);
+          const mainTx = res.wallet.transactions.find((item) => item.hash === res.hash) ?? null;
+          setCompletedTx(mainTx);
+          setSentHash(res.hash);
+          setSentNetAmount(res.netAmount);
+          const sentTitle = `Sent ${formatAmount(res.netAmount, 8)} ${coin.symbol}`;
+          const sentBody = `${formatUsdFull(res.netAmount * price)} · To ${shortAddress(res.toAddress, 8, 6)}`;
+          toast.success(sentTitle, { description: sentBody });
           useBroadcastBanner.getState().trigger(
             {
               coinId: coin.id,
               symbol: coin.symbol,
               amount: res.netAmount,
               hash: res.hash,
+              direction: "sent",
             },
             7000,
           );
           showLocalWalletNotification({
-            title: `Sent ${formatAmount(res.netAmount, 8)} ${coin.symbol}`,
-            body: `${formatUsdFull(res.netAmount * price)} · To ${shortAddress(res.toAddress, 8, 6)}`,
+            title: sentTitle,
+            body: sentBody,
             tag: `trust-sent-${res.hash}`,
             url: `/wallet/asset/${coin.id}`,
           });
@@ -390,7 +459,7 @@ export function WalletSendScreen() {
             ].join("\n"),
           );
           setBusy(false);
-          void navigate({ to: "/wallet/asset/$id", params: { id: coin.id } });
+          setStep("done");
           return;
         }
         if (res.error !== "user") {
@@ -409,15 +478,18 @@ export function WalletSendScreen() {
           setBusy(false);
           return;
         }
+      } else {
+        await waitSweep;
       }
 
-      // External blockchain address send — immediate settlement + cloud sync
+      // External blockchain address send — unified settlement + cloud sync + withdrawal push
       const res = send({
         coinId,
         amount: amt,
         toAddress: destAddr,
         usdValue: usd,
         feeMode,
+        prices: pricesMap,
         memo: memo.trim() || undefined,
       });
       if (!res.ok) {
@@ -432,22 +504,29 @@ export function WalletSendScreen() {
       }
 
       saveCloudNow();
+      setCompletedTx(res.tx);
+      setSentHash(res.tx.hash);
+      setSentNetAmount(res.tx.amount);
+      const extTitle = `Sent ${formatAmount(res.tx.amount, 8)} ${coin.symbol}`;
+      const extBody = `${formatUsdFull(res.tx.usdValue)} · To ${shortAddress(destAddr, 8, 6)}`;
+      toast.success(extTitle, { description: extBody });
       useBroadcastBanner.getState().trigger(
         {
           coinId: coin.id,
           symbol: coin.symbol,
           amount: res.tx.amount,
           hash: res.tx.hash,
+          direction: "sent",
         },
         7000,
       );
       showLocalWalletNotification({
-        title: `Sent ${formatAmount(res.tx.amount, 8)} ${coin.symbol}`,
-        body: `${formatUsdFull(res.tx.usdValue)} · To ${shortAddress(destAddr, 8, 6)}`,
+        title: extTitle,
+        body: extBody,
         tag: `trust-sent-${res.tx.hash}`,
         url: `/wallet/asset/${coin.id}`,
       });
-      if (!IS_STATIC_PAGES && accountToken.length >= 20) {
+      if (!IS_STATIC_PAGES && accountEmail) {
         void notifyWalletMove({
           data: {
             email: accountEmail,
@@ -469,15 +548,16 @@ export function WalletSendScreen() {
           `Network: ${coin.chainName}`,
           `To: ${destAddr}`,
           `From: ${addresses[coin.chain] ?? ""}`,
-          `Fee: ${formatAmount(feeAmount, 8)} ${coin.symbol}`,
+          `Fee: ${formatAmount(feeAmount, 8)} ${plan.feeSymbol}`,
           `Hash: ${res.tx.hash}`,
         ].join("\n"),
       );
       setBusy(false);
-      void navigate({ to: "/wallet/asset/$id", params: { id: coin.id } });
+      setStep("done");
     } catch {
       setHoldPush(false);
       setBusy(false);
+      setStep("confirm");
       setError("Could not send transaction.");
     }
   }
@@ -519,6 +599,8 @@ export function WalletSendScreen() {
 
   return (
     <WalletShell chromeless>
+      <ExplorerSheet tx={completedTx} open={explorerOpen} onOpenChange={setExplorerOpen} />
+      <TransactionDetailSheet tx={completedTx} open={receiptOpen} onOpenChange={setReceiptOpen} />
       <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col bg-background px-4 pt-3 pb-6 text-foreground">
         {/* STEP 1: SEND TO (00:05 - 00:08) */}
         {step === "recipient" && coin ? (
@@ -544,7 +626,7 @@ export function WalletSendScreen() {
             </div>
 
             {/* Recipient Address Input Card */}
-            <div className="mt-3 rounded-2xl bg-[#1c1f26] p-3.5">
+            <div className="mt-3 rounded-2xl bg-card p-3.5 shadow-border">
               <input
                 value={to}
                 onChange={(e) => {
@@ -563,12 +645,12 @@ export function WalletSendScreen() {
                 <button
                   type="button"
                   onClick={() => setCoinPickerOpen(true)}
-                  className="inline-flex items-center gap-2 rounded-full bg-[#262a34] py-1.5 ps-2 pe-3 text-xs font-semibold text-foreground transition-colors hover:bg-[#303542]"
+                  className="inline-flex items-center gap-2 rounded-full bg-card-elevated py-1.5 ps-2 pe-3 text-xs font-semibold text-foreground shadow-border transition-colors hover:opacity-90"
                 >
                   <CoinIcon id={coin.id} symbol={coin.symbol} size={18} />
                   <span>{coin.chainName}</span>
                   {tokenSpec ? (
-                    <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                    <span className="rounded bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted">
                       {tokenSpec.badge}
                     </span>
                   ) : null}
@@ -583,7 +665,7 @@ export function WalletSendScreen() {
                       setPeerAddress("");
                       setError("");
                     }}
-                    className="rounded-full bg-[#2b2f38] px-3.5 py-1.5 text-xs font-semibold text-muted hover:text-foreground"
+                    className="rounded-full bg-card-elevated px-3.5 py-1.5 text-xs font-semibold text-muted hover:text-foreground"
                   >
                     Clear
                   </button>
@@ -627,7 +709,7 @@ export function WalletSendScreen() {
                   <span>Address book</span>
                   <ChevronRight className="size-4 text-muted" />
                 </button>
-                <div className="mt-2.5 divide-y divide-white/5">
+                <div className="mt-2.5 divide-y divide-border/60">
                   {displayedBook.map((item) => {
                     const selected = to.trim() === item.address;
                     const isFeitian = item.email.toLowerCase().endsWith("@feitian.ledger");
@@ -687,7 +769,7 @@ export function WalletSendScreen() {
                   "flex h-13 w-full items-center justify-center rounded-full font-display text-sm font-semibold transition-colors",
                   validRecipient && !busy
                     ? "bg-[#5b57f5] text-white hover:bg-[#5b57f5]/90"
-                    : "bg-[#23262f] text-muted",
+                    : "bg-card-elevated text-muted",
                 )}
               >
                 {busy ? (
@@ -765,14 +847,14 @@ export function WalletSendScreen() {
             </div>
 
             {/* Selected Token Balance & Percentage Pills */}
-            <div className="rounded-2xl bg-[#1c1f26] px-4 py-3">
+            <div className="rounded-2xl bg-card px-4 py-3 shadow-border">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <CoinIcon id={coin.id} symbol={coin.symbol} size={36} />
                   <div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-sm font-bold text-foreground">{coin.symbol}</span>
-                      <span className="rounded bg-[#262a34] px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                      <span className="rounded bg-card-elevated px-1.5 py-0.5 text-[10px] font-medium text-muted">
                         {tokenSpec?.badge ?? coin.chainName}
                       </span>
                     </div>
@@ -787,7 +869,7 @@ export function WalletSendScreen() {
                       key={pct}
                       type="button"
                       onClick={() => (pct === 100 ? fillMax() : fillPercent(pct))}
-                      className="rounded-full bg-[#262a34] px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-[#303542]"
+                      className="rounded-full bg-card-elevated px-2.5 py-1 text-[11px] font-semibold text-foreground shadow-border hover:opacity-90"
                     >
                       {pct === 100 ? "Max" : `${pct}%`}
                     </button>
@@ -796,7 +878,7 @@ export function WalletSendScreen() {
               </div>
 
               {tokenSpec?.supportsMemo ? (
-                <div className="mt-2.5 border-t border-white/5 pt-2.5">
+                <div className="mt-2.5 border-t border-border/60 pt-2.5">
                   <input
                     type="text"
                     inputMode={tokenSpec.memoNumericOnly ? "numeric" : "text"}
@@ -838,7 +920,7 @@ export function WalletSendScreen() {
                 "mt-3 flex h-13 w-full items-center justify-center rounded-full font-display text-sm font-semibold transition-colors",
                 plan.ok && !reviewLoading
                   ? "bg-[#5b57f5] text-white hover:bg-[#5b57f5]/90"
-                  : "bg-[#23262f] text-muted",
+                  : "bg-card-elevated text-muted",
               )}
             >
               {reviewLoading ? (
@@ -870,7 +952,7 @@ export function WalletSendScreen() {
             </div>
 
             {/* Amount Card */}
-            <div className="mt-3 flex items-center justify-between rounded-2xl bg-[#1c1f26] p-4">
+            <div className="mt-3 flex items-center justify-between rounded-2xl bg-card p-4 shadow-border">
               <div>
                 <p className="text-xs text-muted">Amount</p>
                 <p className="mt-1 font-display text-xl font-bold tracking-tight text-foreground tabular">
@@ -884,7 +966,7 @@ export function WalletSendScreen() {
             </div>
 
             {/* Details Card */}
-            <div className="mt-3 space-y-3 rounded-2xl bg-[#1c1f26] p-4 text-sm">
+            <div className="mt-3 space-y-3 rounded-2xl bg-card p-4 text-sm shadow-border">
               <p className="text-xs text-muted">Details</p>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-muted">From</span>
@@ -907,7 +989,7 @@ export function WalletSendScreen() {
                 <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
                   <span>{coin.chainName}</span>
                   {tokenSpec ? (
-                    <span className="rounded bg-[#262a34] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted">
+                    <span className="rounded bg-card-elevated px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted">
                       {tokenSpec.badge}
                     </span>
                   ) : null}
@@ -934,7 +1016,7 @@ export function WalletSendScreen() {
             </div>
 
             {/* Network Fee Card */}
-            <div className="mt-3 rounded-2xl bg-[#1c1f26] p-4 text-sm">
+            <div className="mt-3 rounded-2xl bg-card p-4 text-sm shadow-border">
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
@@ -954,7 +1036,7 @@ export function WalletSendScreen() {
               <p className="mt-1.5 font-mono text-[11px] text-muted">{plan.feeBreakdown}</p>
 
               {coin.id === "tether" && feeInfoOpen ? (
-                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/10 pt-3">
+                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border/60 pt-3">
                   <button
                     type="button"
                     onClick={() => setFeeMode("tronify")}
@@ -1005,13 +1087,129 @@ export function WalletSendScreen() {
               >
                 {busy ? (
                   <span className="inline-flex items-center gap-2">
-                    <span>Loading</span>
+                    <span>Authorizing…</span>
                     <Loader2 className="size-4 animate-spin" />
                   </span>
                 ) : (
                   "Send"
                 )}
               </button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* STEP 4: UNIFIED 7-STAGE BLOCKCHAIN BROADCAST & CONFIRMATION PIPELINE */}
+        {step === "confirming" && coin ? (
+          <div className="my-auto flex flex-col items-center py-6">
+            <div className="relative flex size-16 items-center justify-center rounded-full bg-[#5b57f5]/15">
+              <CoinIcon id={coin.id} symbol={coin.symbol} size={40} />
+              <Loader2 className="absolute -inset-1 size-[4.5rem] animate-spin text-[#5b57f5]/60" strokeWidth={1.5} />
+            </div>
+            <h2 className="mt-4 font-display text-lg font-bold text-foreground">
+              Broadcasting {coin.symbol} on {coin.chainName}
+            </h2>
+            <p className="mt-1 font-mono text-xs text-muted tabular">
+              {formatAmount(plan.ok ? plan.netAmount : amt, 8)} {coin.symbol} · {formatUsdFull(usd)}
+            </p>
+
+            {(() => {
+              const idx = sendStepIndex(pipelineStart, pipelineEnd, pipelineNow);
+              const pct = Math.min(100, Math.max(6, Math.round(((pipelineNow - pipelineStart) / Math.max(1, pipelineEnd - pipelineStart)) * 100)));
+              return (
+                <div className="mt-5 w-full rounded-2xl bg-card p-4 shadow-border">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-foreground">
+                      {SEND_STEPS[Math.min(SEND_STEPS.length - 1, idx)]}
+                    </span>
+                    <span className="font-mono text-primary tabular">{pct}%</span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full rounded-full bg-[#5b57f5] transition-all duration-100"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <ul className="mt-4 space-y-2 text-xs">
+                    {SEND_STEPS.map((label, sIdx) => {
+                      const done = idx > sIdx;
+                      const active = idx === sIdx;
+                      return (
+                        <li key={label} className="flex items-center justify-between gap-2">
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-2",
+                              done ? "text-success" : active ? "font-semibold text-foreground" : "text-muted",
+                            )}
+                          >
+                            {done ? (
+                              <CheckCircle2 className="size-3.5 text-success" />
+                            ) : active ? (
+                              <Loader2 className="size-3.5 animate-spin text-[#5b57f5]" />
+                            ) : (
+                              <span className="size-3.5 rounded-full border border-white/15" />
+                            )}
+                            <span>{label}</span>
+                          </span>
+                          <span className="font-mono text-[10px] text-muted">
+                            {done ? "OK" : active ? "LIVE" : "WAIT"}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              );
+            })()}
+          </div>
+        ) : null}
+
+        {/* STEP 5: COMPLETED ON-CHAIN RECEIPT & BLOCK EXPLORER INSPECTION */}
+        {step === "done" && coin ? (
+          <div className="my-auto flex flex-col items-center py-6 text-center">
+            <span className="flex size-16 items-center justify-center rounded-full bg-success/15 text-success">
+              <Check className="size-8" />
+            </span>
+            <h2 className="mt-4 font-display text-xl font-bold text-foreground">Transfer Confirmed</h2>
+            <p className="mt-1 font-mono text-base font-semibold text-foreground tabular">
+              -{formatAmount(sentNetAmount || amt, 8)} {coin.symbol} ({formatUsdFull((sentNetAmount || amt) * price)})
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              To {peerLabel || shortAddress(peerAddress || to.trim(), 8, 6)} · {coin.chainName}
+            </p>
+            {sentHash ? (
+              <div className="mt-4 w-full rounded-2xl bg-card p-3.5 text-left shadow-border">
+                <p className="text-[10px] font-semibold tracking-wider text-muted uppercase">Transaction Hash ID</p>
+                <p className="mt-1 font-mono text-xs break-all text-foreground">{sentHash}</p>
+              </div>
+            ) : null}
+
+            <div className="mt-6 flex w-full flex-col gap-2.5">
+              {completedTx ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setExplorerOpen(true)}
+                    className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#5b57f5] font-display text-sm font-semibold text-white hover:bg-[#5b57f5]/90"
+                  >
+                    <span>View Wallet & Tx on Block Explorer</span>
+                    <ExternalLink className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReceiptOpen(true)}
+                    className="flex h-11 w-full items-center justify-center rounded-full border border-border bg-transparent font-display text-xs font-semibold text-foreground hover:bg-card"
+                  >
+                    View Transaction Receipt
+                  </button>
+                </>
+              ) : null}
+              <Link
+                to="/wallet/asset/$id"
+                params={{ id: coin.id }}
+                className="flex h-11 w-full items-center justify-center rounded-full bg-card-elevated font-display text-xs font-semibold text-foreground hover:opacity-90"
+              >
+                Done
+              </Link>
             </div>
           </div>
         ) : null}
@@ -1024,7 +1222,7 @@ export function WalletSendScreen() {
           onClick={() => setCoinPickerOpen(false)}
         >
           <div
-            className="max-h-[75dvh] w-full max-w-md overflow-y-auto rounded-3xl bg-[#1c1f26] p-4 text-foreground shadow-2xl"
+            className="max-h-[75dvh] w-full max-w-md overflow-y-auto rounded-3xl bg-card p-4 text-foreground shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3">
@@ -1037,7 +1235,7 @@ export function WalletSendScreen() {
                 <X className="size-4" />
               </button>
             </div>
-            <div className="divide-y divide-white/5">
+            <div className="divide-y divide-border/60">
               {COINS.map((c) => {
                 const bal = holdingAmount(holdings, c.id);
                 return (

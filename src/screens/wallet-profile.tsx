@@ -126,7 +126,7 @@ export function WalletProfileScreen() {
             size="sm"
             onClick={() => {
               logout();
-              void navigate({ to: "/login" });
+              void navigate({ to: "/" });
             }}
           >
             {copy.wallet.logout}
@@ -215,7 +215,7 @@ export function WalletProfileScreen() {
           className="mt-3 w-full"
           onClick={() => {
             logout();
-            void navigate({ to: "/login" });
+            void navigate({ to: "/" });
           }}
         >
           {copy.wallet.logout}

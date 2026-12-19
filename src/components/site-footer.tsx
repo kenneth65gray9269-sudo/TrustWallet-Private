@@ -30,7 +30,7 @@ export function SiteFooter() {
         <div>
           <p className="text-xs font-medium tracking-wide text-muted uppercase">{copy.footer.company}</p>
           <div className="mt-3 flex flex-col gap-2 text-sm">
-            <Link to="/login" className="hover:text-foreground">
+            <Link to="/" className="hover:text-foreground">
               {site.navOpenWallet}
             </Link>
           </div>

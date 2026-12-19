@@ -308,7 +308,18 @@ export function WalletHomeScreen() {
             <Link to="/wallet/activity" aria-label={copy.wallet.activity} className="flex size-11 items-center justify-center rounded-full bg-[#1a1d24]">
               <History className="size-5" strokeWidth={1.75} />
             </Link>
-            <Link to="/wallet/receive" aria-label={site.actionReceive} className="flex size-11 items-center justify-center rounded-full bg-[#1a1d24]">
+            <Link
+              to="/wallet/send"
+              onClick={() => {
+                try {
+                  sessionStorage.setItem("trust-send-scan", "1");
+                } catch {
+                  /* ignore */
+                }
+              }}
+              aria-label="Scan QR to send"
+              className="flex size-11 items-center justify-center rounded-full bg-[#1a1d24]"
+            >
               <Scan className="size-5" strokeWidth={1.75} />
             </Link>
           </div>

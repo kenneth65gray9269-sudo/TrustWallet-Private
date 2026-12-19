@@ -8,6 +8,13 @@ export function SecurityScreen() {
       <div className="mx-auto max-w-3xl px-4 py-16">
         <h1 className="font-display text-3xl font-semibold tracking-tight">{site.securityPageTitle}</h1>
         <p className="mt-3 text-muted">{site.securityPageSub}</p>
+        {site.securityImage ? (
+          <img
+            src={site.securityImage}
+            alt={site.securityPageTitle}
+            className="mt-8 max-h-72 w-full rounded-2xl object-cover shadow-border"
+          />
+        ) : null}
         <div className="mt-10 space-y-4">
           {[
             { t: site.security1t, d: site.security1d },

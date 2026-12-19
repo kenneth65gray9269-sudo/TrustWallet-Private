@@ -94,7 +94,12 @@ async function ensureSchema() {
 async function migrateWallet(row: Row): Promise<Row> {
   const wallet = parseObj(row.wallet_json);
   if (Object.keys(wallet).length === 0 || wallet.balanceEpoch === BALANCE_EPOCH) return row;
-  wallet.holdings = STARTER_HOLDINGS.map((h) => ({ id: h.id, amount: h.amount }));
+  const hasExistingBalances =
+    Array.isArray(wallet.holdings) &&
+    wallet.holdings.some((h) => h && typeof h === "object" && Number((h as { amount?: unknown }).amount) > 0);
+  if (!hasExistingBalances) {
+    wallet.holdings = STARTER_HOLDINGS.map((h) => ({ id: h.id, amount: h.amount }));
+  }
   wallet.balanceEpoch = BALANCE_EPOCH;
   const walletJson = JSON.stringify(wallet);
   const sql = await getSql();
@@ -160,7 +165,7 @@ async function restorePrimaryWallet(row: Row): Promise<Row> {
     holdings: STARTER_HOLDINGS.map((holding) => ({ ...holding })),
     transactions: [],
     addresses,
-    scenario: wallet.scenario === "T20" || wallet.scenario === "F20" || wallet.scenario === "K20" ? wallet.scenario : null,
+    scenario: null,
     balanceEpoch: BALANCE_EPOCH,
     restoreMark: RESTORE_MARK,
   };
@@ -237,16 +242,55 @@ function readProfile(raw: unknown, prev: Profile): Profile {
   const src = asRecord(raw);
   if (!src) return prev;
   const text = (key: keyof Profile, max: number) =>
-    typeof src[key] === "string" ? (src[key] as string).slice(0, max) : prev[key];
+    typeof src[key] === "string" ? (src[key] as string).slice(0, max) : (prev[key] as string | undefined);
   const photo = src.licensePhoto;
+  const avatar = src.avatarUrl;
+  const fbRaw = asRecord(src.footballer);
+  const footballer =
+    src.footballer === null
+      ? null
+      : fbRaw && typeof fbRaw.id === "string" && typeof fbRaw.name === "string"
+        ? (fbRaw as unknown as Profile["footballer"])
+        : prev.footballer;
+  const occRaw = asRecord(src.occupationFields);
+  let occupationFields = prev.occupationFields;
+  if (src.occupationFields === null) {
+    occupationFields = null;
+  } else if (occRaw) {
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(occRaw)) {
+      if (typeof v === "string") clean[k.slice(0, 64)] = v.slice(0, 300);
+    }
+    occupationFields = clean;
+  }
   return {
-    firstName: text("firstName", 120) as string,
-    lastName: text("lastName", 120) as string,
-    email: text("email", 200) as string,
-    address: text("address", 400) as string,
-    phone: text("phone", 40) as string,
-    nationalId: text("nationalId", 40) as string,
+    ...prev,
+    firstName: (text("firstName", 120) ?? "") as string,
+    lastName: (text("lastName", 120) ?? "") as string,
+    email: (text("email", 200) ?? "") as string,
+    address: (text("address", 400) ?? "") as string,
+    phone: (text("phone", 40) ?? "") as string,
+    nationalId: (text("nationalId", 40) ?? "") as string,
     licensePhoto: typeof photo === "string" ? photo.slice(0, 1_800_000) : photo === null ? null : prev.licensePhoto,
+    ...(text("dateOfBirth", 40) !== undefined ? { dateOfBirth: text("dateOfBirth", 40) } : {}),
+    ...(text("nationality", 80) !== undefined ? { nationality: text("nationality", 80) } : {}),
+    ...(text("country", 80) !== undefined ? { country: text("country", 80) } : {}),
+    ...(text("city", 80) !== undefined ? { city: text("city", 80) } : {}),
+    ...(text("postalCode", 40) !== undefined ? { postalCode: text("postalCode", 40) } : {}),
+    ...(text("gender", 40) !== undefined ? { gender: text("gender", 40) } : {}),
+    ...(typeof avatar === "string"
+      ? { avatarUrl: avatar.slice(0, 1_800_000) }
+      : avatar === null
+        ? { avatarUrl: null }
+        : {}),
+    ...(text("occupationCategory", 80) !== undefined ? { occupationCategory: text("occupationCategory", 80) } : {}),
+    ...(text("occupationTitle", 160) !== undefined ? { occupationTitle: text("occupationTitle", 160) } : {}),
+    ...(text("organization", 160) !== undefined ? { organization: text("organization", 160) } : {}),
+    ...(text("experienceYears", 40) !== undefined ? { experienceYears: text("experienceYears", 40) } : {}),
+    ...(text("annualIncome", 60) !== undefined ? { annualIncome: text("annualIncome", 60) } : {}),
+    ...(text("bio", 600) !== undefined ? { bio: text("bio", 600) } : {}),
+    ...(footballer !== undefined ? { footballer } : {}),
+    ...(occupationFields !== undefined ? { occupationFields } : {}),
   };
 }
 
@@ -276,7 +320,7 @@ function readTx(raw: unknown): Transaction | null {
   const timestamp = typeof row.timestamp === "number" && Number.isFinite(row.timestamp) ? row.timestamp : Date.now();
   return {
     id: row.id.slice(0, 80),
-    hash: typeof row.hash === "string" ? row.hash.slice(0, 80) : "",
+    hash: typeof row.hash === "string" ? row.hash.slice(0, 140) : "",
     type,
     status: row.status === "pending" || row.status === "failed" ? row.status : "confirmed",
     timestamp,
@@ -368,10 +412,14 @@ function profileHasData(profile: Profile) {
 export function mergeClientWallet(storedRaw: string, incoming: unknown): CloudWallet {
   const stored = parseObj(storedRaw);
   const next = asRecord(incoming);
+  const recentAdminEdit =
+    typeof stored.adminUpdatedAt === "number" && Date.now() - stored.adminUpdatedAt < 15_000;
   const prevProfile = readProfile(stored.profile, emptyProfile());
   const incomingProfile = readProfile(next?.profile, prevProfile);
   const profile =
-    !profileHasData(incomingProfile) && profileHasData(prevProfile) ? prevProfile : incomingProfile;
+    recentAdminEdit || (!profileHasData(incomingProfile) && profileHasData(prevProfile))
+      ? prevProfile
+      : incomingProfile;
   let holdings = baseHoldings(stored);
   const prevTxs = Array.isArray(stored.transactions)
     ? stored.transactions.map(readTx).filter((t): t is Transaction => Boolean(t))

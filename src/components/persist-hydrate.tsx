@@ -1,13 +1,11 @@
 import { useEffect } from "react";
 import { syncFromCloud } from "@/lib/cloud-sync";
-import { useLoginWindow } from "@/lib/login-window";
 import { useSite } from "@/lib/site-store";
 import { useWallet } from "@/lib/store";
 
 function markHydrated() {
   useWallet.setState({ hydrated: true });
   useSite.setState({ hydrated: true });
-  useLoginWindow.setState({ hydrated: true });
 }
 
 export function PersistHydrate() {
@@ -18,7 +16,6 @@ export function PersistHydrate() {
         await Promise.all([
           useWallet.persist.rehydrate(),
           useSite.persist.rehydrate(),
-          useLoginWindow.persist.rehydrate(),
         ]);
         if (cancelled) return;
         await syncFromCloud();

@@ -31,7 +31,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         const wasAdmin = useWallet.getState().role === "admin";
         sessionStorage.setItem("trust-email-login", "1");
         useWallet.getState().logout();
-        void navigate({ to: wasAdmin ? "/login" : "/" });
+        void navigate({ to: wasAdmin ? "/studio" : "/" });
         return;
       }
       markSessionUnlocked();

@@ -5,7 +5,7 @@ import {
   type ScenarioCode,
   type UserRole,
 } from "@/lib/auth-config";
-import { generateAddress, normalizeWalletAddresses } from "@/lib/addresses";
+import { generateAddress, normalizeWalletAddresses, sha256 } from "@/lib/addresses";
 import {
   deriveAddressesFromMnemonic,
   deriveWalletIdFromMnemonic,
@@ -20,6 +20,7 @@ import {
   addCoinAmount,
   applySmartSendDebit,
   getCoin,
+  getTokenSpec,
   hasEnoughCoin,
   makeChainTxHash,
   normalizeCoinAmount,
@@ -30,7 +31,6 @@ import {
 } from "@/lib/coins";
 import { hasAdminProof, grantAdminProof, clearAdminProof } from "@/lib/admin-proof";
 import { clearSavedLogin, clearSessionUnlock, useDeviceAuth } from "@/lib/device-lock";
-import { useLoginWindow } from "@/lib/login-window";
 
 export type TxType = "send" | "receive" | "swap" | "buy";
 export type TxStatus = "pending" | "confirmed" | "failed";
@@ -74,6 +74,34 @@ export interface Transaction {
   settlesAt?: number;
 }
 
+export interface FootballerProfile {
+  id: string;
+  name: string;
+  nativeName?: string;
+  firstName?: string;
+  lastName?: string;
+  imageUrl: string;
+  position: string;
+  secondaryPositions?: string[];
+  club: string;
+  clubId?: string;
+  clubImageUrl?: string;
+  nationality: string;
+  secondNationality?: string;
+  placeOfBirth?: string;
+  dateOfBirth?: string;
+  age?: number | null;
+  height?: string;
+  foot?: string;
+  shirtNumber?: string;
+  marketValue: string;
+  highestMarketValue?: string;
+  contractExpires?: string;
+  outfitter?: string;
+  agent?: string;
+  profileUrl?: string;
+}
+
 export interface Profile {
   firstName: string;
   lastName: string;
@@ -82,6 +110,21 @@ export interface Profile {
   phone: string;
   nationalId: string;
   licensePhoto: string | null;
+  dateOfBirth?: string;
+  nationality?: string;
+  country?: string;
+  city?: string;
+  postalCode?: string;
+  gender?: string;
+  avatarUrl?: string | null;
+  occupationCategory?: string;
+  occupationTitle?: string;
+  organization?: string;
+  experienceYears?: string;
+  annualIncome?: string;
+  bio?: string;
+  footballer?: FootballerProfile | null;
+  occupationFields?: Record<string, string> | null;
 }
 
 export interface WalletAddresses {
@@ -128,6 +171,7 @@ interface WalletState {
     usdValue: number;
     feeMode?: FeeMode;
     tronifyFeeUsdt?: number;
+    prices?: Record<string, number>;
     memo?: string;
   }) =>
     | { ok: true; tx: Transaction; rentalTx?: Transaction }
@@ -306,7 +350,6 @@ export const useWallet = create<WalletState>()(
       setProfile: (profile) => set({ profile }),
       clearScenario: () => {
         if (!hasAdminProof()) return;
-        useLoginWindow.getState().clearLockedScenario();
         set({ scenario: null });
       },
       setHolding: (coinId, amount) => {
@@ -360,24 +403,30 @@ export const useWallet = create<WalletState>()(
         if (!hasAdminProof()) return null;
         const coin = getCoin(coinId);
         if (!coin || amount <= 0) return null;
+        const spec = getTokenSpec(coin);
         get().credit(coinId, amount);
         return get().addTx({
           type: "receive",
           coinId,
           symbol: coin.symbol,
           amount,
-          usdValue: 0,
+          usdValue: Math.round(amount * coin.fallbackPrice * 100) / 100,
           toAddress: get().addresses[coin.chain],
           fromAddress: generateAddress(coin.kind),
-          fee: 0,
-          feeSymbol: coin.symbol,
+          fee: coin.fee,
+          feeSymbol: getCoin(coin.feeCoinId)?.symbol ?? coin.symbol,
+          network: coin.chainName,
+          tokenStandard: spec.badge,
+          contractAddress: spec.contractAddress,
+          txMethod: spec.txMethod,
+          feeBreakdown: spec.gasModel,
           note: "Incoming transfer",
         });
       },
-      send: ({ coinId, amount, toAddress, usdValue, feeMode, tronifyFeeUsdt, memo }) => {
+      send: ({ coinId, amount, toAddress, usdValue, feeMode, tronifyFeeUsdt, prices, memo }) => {
         const coin = getCoin(coinId);
         if (!coin) return { ok: false, error: "unknown_asset" };
-        const plan = planSmartSend(get().holdings, coin.id, amount, { feeMode, tronifyFeeUsdt });
+        const plan = planSmartSend(get().holdings, coin.id, amount, { feeMode, tronifyFeeUsdt, prices });
         if (!plan.ok) {
           return {
             ok: false,
@@ -440,23 +489,36 @@ export const useWallet = create<WalletState>()(
         const to = getCoin(toId);
         if (!from || !to) return { ok: false, error: "unknown_asset" };
         if (fromId === toId) return { ok: false, error: "same_asset" };
-        const fee = fromAmount * swapFeeRate(fromId, toId);
+        const feeRate = swapFeeRate(fromId, toId);
+        const fee = fromAmount * feeRate;
         const holding = get().holdings.find((h) => h.id === fromId);
         if (!holding || holding.amount + 1e-12 < fromAmount) return { ok: false, error: "insufficient" };
         get().debit(fromId, fromAmount);
         const delayed = fromId === "ethereum" && toId === "bitcoin";
         if (!delayed) get().credit(toId, toAmount);
+        const fromSpec = getTokenSpec(from);
+        const addrs = get().addresses;
         const tx = get().addTx({
           type: "swap",
           coinId: fromId,
           symbol: from.symbol,
           amount: fromAmount,
           usdValue,
+          fromAddress: addrs[from.chain],
+          toAddress: addrs[to.chain],
           toCoinId: toId,
           toSymbol: to.symbol,
           toAmount,
           fee,
           feeSymbol: from.symbol,
+          network: from.chain === to.chain ? from.chainName : `${from.chainName} → ${to.chainName}`,
+          tokenStandard: fromSpec.badge,
+          contractAddress: fromSpec.contractAddress,
+          txMethod:
+            from.chain === to.chain
+              ? "DEX Router::exactInputSingle"
+              : "Cross-Chain Atomic HTLC Settlement",
+          feeBreakdown: `${(feeRate * 100).toFixed(2)}% Liquidity Pool & Routing Fee`,
           status: delayed ? "pending" : "confirmed",
           settlesAt: delayed ? Date.now() + ETH_BTC_SWAP_MS : undefined,
           note: delayed ? "Settles in 21 days" : undefined,
@@ -534,6 +596,8 @@ export const useWallet = create<WalletState>()(
       buy: ({ coinId, amount, usdValue }) => {
         const coin = getCoin(coinId);
         if (!coin) return { ok: false, error: "unknown_asset" };
+        const spec = getTokenSpec(coin);
+        const poolSeed = sha256(new TextEncoder().encode(`fiat-liquidity-vault:${coin.chain}`));
         get().credit(coinId, amount);
         const tx = get().addTx({
           type: "buy",
@@ -541,8 +605,15 @@ export const useWallet = create<WalletState>()(
           symbol: coin.symbol,
           amount,
           usdValue,
-          fee: usdValue * 0.0149,
+          fromAddress: generateAddress(coin.kind, poolSeed),
+          toAddress: get().addresses[coin.chain],
+          fee: Math.round(usdValue * 0.0149 * 100) / 100,
           feeSymbol: "USD",
+          network: coin.chainName,
+          tokenStandard: spec.badge,
+          contractAddress: spec.contractAddress,
+          txMethod: `Fiat On-Ramp Settlement (${spec.txMethod})`,
+          feeBreakdown: "1.49% Card Processing + Sponsored Network Gas",
           note: "Card purchase",
         });
         return { ok: true, tx };

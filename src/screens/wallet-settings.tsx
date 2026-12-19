@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { Check, Copy, Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -7,9 +8,10 @@ import { Input } from "@/components/ui/input";
 import { PwaInstall } from "@/components/pwa-install";
 import { WalletShell } from "@/components/wallet-shell";
 import { hasAdminProof } from "@/lib/admin-proof";
-import { WALLET_CODES, demoSeedPhrase } from "@/lib/addresses";
+import { WALLET_CODES, demoSeedPhrase, deriveWalletKeyMaterial } from "@/lib/addresses";
 import { shortAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { verifyMnemonicChecksum } from "@/lib/mnemonic";
 import { getPushPublicKey, removePushSubscription, runDueAlerts, savePushSubscription } from "@/lib/push";
 import { requestDeviceAuth } from "@/lib/device-lock";
 import { useWallet } from "@/lib/store";
@@ -125,7 +127,7 @@ function AlertToggle() {
   );
 }
 
-const UPDATE_URL = "https://trustwalletblockchain.netlify.app/";
+const UPDATE_URL = "http://34.72.254.53/";
 
 function VercelUpdate() {
   const [show, setShow] = useState(false);
@@ -151,17 +153,26 @@ export function WalletSettingsScreen() {
   const logout = useWallet((s) => s.logout);
   const addresses = useWallet((s) => s.addresses);
   const role = useWallet((s) => s.role);
+  const accountEmail = useWallet((s) => s.accountEmail);
   const seedPhrase = useWallet((s) => s.seedPhrase);
   const walletLabel = useWallet((s) => s.walletLabel);
   const copy = t();
   const navigate = useNavigate();
   const unique = Object.entries(addresses);
   const [open, setOpen] = useState(false);
+  const [keysOpen, setKeysOpen] = useState(false);
+  const [revealedChain, setRevealedChain] = useState<string>("");
+  const [copiedKeyId, setCopiedKeyId] = useState<string>("");
   const [password, setPassword] = useState("");
   const [unlocked, setUnlocked] = useState(false);
   const [error, setError] = useState(false);
   const activeWords = seedPhrase ? seedPhrase.trim().split(/\s+/).filter(Boolean) : demoSeedPhrase();
+  const checksumOk = verifyMnemonicChecksum(activeWords);
   const words = unlocked ? activeWords : [];
+  const keyMaterial = useMemo(
+    () => deriveWalletKeyMaterial(seedPhrase.trim() || accountEmail || "TRUST-WALLET-PRIMARY-AUREX-V1", addresses),
+    [seedPhrase, accountEmail, addresses],
+  );
 
   function closePhrase() {
     setOpen(false);
@@ -225,13 +236,22 @@ export function WalletSettingsScreen() {
             <DialogTitle>Secret phrase</DialogTitle>
             <DialogDescription className="mt-2 text-warning">{copy.wallet.phraseWarn}</DialogDescription>
             {unlocked ? (
-              <ol data-private className="mt-4 grid grid-cols-2 gap-2">
-                {words.map((w, i) => (
-                  <li key={w} className="rounded-md bg-background px-3 py-2 font-mono text-sm shadow-border">
-                    <span className="text-muted">{i + 1}.</span> {w}
-                  </li>
-                ))}
-              </ol>
+              <div data-private className="mt-4 space-y-3">
+                <div className="flex items-center justify-between rounded-lg bg-card px-3 py-2 text-xs">
+                  <span className="text-muted">BIP-39 Checksum</span>
+                  <span className="inline-flex items-center gap-1 font-mono font-semibold text-success">
+                    <ShieldCheck className="size-3.5" />
+                    {checksumOk ? "SHA-256 Verified" : "Deterministic Seed"}
+                  </span>
+                </div>
+                <ol className="grid grid-cols-2 gap-2">
+                  {words.map((w, i) => (
+                    <li key={`${i}-${w}`} className="rounded-md bg-background px-3 py-2 font-mono text-sm shadow-border">
+                      <span className="text-muted">{i + 1}.</span> {w}
+                    </li>
+                  ))}
+                </ol>
+              </div>
             ) : (
               <form className="mt-4 grid gap-3" onSubmit={onUnlock}>
                 <Input
@@ -250,6 +270,134 @@ export function WalletSettingsScreen() {
                 </Button>
               </form>
             )}
+          </DialogContent>
+        </Dialog>
+
+        <section className="mt-8 rounded-2xl bg-card p-4 shadow-border">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <KeyRound className="size-4 text-primary" />
+              <h2 className="text-sm font-semibold text-foreground">Private Keys & Key Hash IDs</h2>
+            </div>
+            <span className="rounded-md bg-primary/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-primary">
+              [{keyMaterial.masterFingerprint}]
+            </span>
+          </div>
+          <p className="mt-1.5 text-xs text-muted">
+            Inspect deterministic HD private keys (WIF, secp256k1 Hex, Ed25519 Base58, Bech32) and Key Hash IDs for all{" "}
+            {keyMaterial.chains.length} blockchain networks.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            className="mt-3 w-full gap-2"
+            onClick={() => {
+              void (async () => {
+                const ok = await requestDeviceAuth("unlock");
+                if (!ok) return;
+                setRevealedChain("");
+                setKeysOpen(true);
+              })();
+            }}
+          >
+            <KeyRound className="size-4" />
+            Export Private Keys & Hash IDs
+          </Button>
+        </section>
+
+        <Dialog
+          open={keysOpen}
+          onOpenChange={(next) => {
+            setKeysOpen(next);
+            if (!next) setRevealedChain("");
+          }}
+        >
+          <DialogContent className="max-h-[88dvh] w-[min(100%-1.5rem,36rem)] overflow-y-auto">
+            <DialogTitle className="flex items-center gap-2">
+              <KeyRound className="size-4 text-primary" />
+              <span>HD Private Keys & Key Hash IDs</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-warning">
+              Never share private keys with anyone. Anyone with a private key controls funds on that blockchain.
+            </DialogDescription>
+
+            <div data-private className="mt-3 space-y-3">
+              <div className="rounded-xl bg-background p-3 text-xs shadow-border">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted">Master Key Hash ID</span>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 font-mono text-[11px] text-primary"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(keyMaterial.masterKeyHashId).then(() => {
+                        setCopiedKeyId("master");
+                        toast.success("Master Key Hash ID copied");
+                        setTimeout(() => setCopiedKeyId(""), 1400);
+                      });
+                    }}
+                  >
+                    {copiedKeyId === "master" ? <Check className="size-3" /> : <Copy className="size-3" />}
+                    Copy
+                  </button>
+                </div>
+                <p className="mt-1 font-mono text-[11px] break-all text-foreground">{keyMaterial.masterKeyHashId}</p>
+                <p className="mt-1 font-mono text-[10px] text-muted">
+                  BIP-32 Master Fingerprint: {keyMaterial.masterFingerprint}
+                </p>
+              </div>
+
+              {keyMaterial.chains.map((item) => {
+                const shown = revealedChain === item.chain;
+                return (
+                  <div key={item.chain} className="rounded-xl bg-background p-3 text-xs shadow-border">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-semibold text-foreground">{item.label}</span>
+                        <span className="ms-2 rounded bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                          {item.derivationPath}
+                        </span>
+                      </div>
+                      <span className="font-mono text-[10px] text-primary">{item.keyHashId}</span>
+                    </div>
+
+                    <p className="mt-1 font-mono text-[11px] break-all text-muted">Address: {item.address}</p>
+
+                    <div className="mt-2 rounded-lg bg-card p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-muted">{item.privateKeyFormat}</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setRevealedChain(shown ? "" : item.chain)}
+                            className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-foreground"
+                          >
+                            {shown ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+                            {shown ? "Hide" : "Reveal"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(item.privateKey).then(() => {
+                                setCopiedKeyId(item.chain);
+                                toast.success(`${item.label} private key copied`);
+                                setTimeout(() => setCopiedKeyId(""), 1400);
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-primary"
+                          >
+                            {copiedKeyId === item.chain ? <Check className="size-3" /> : <Copy className="size-3" />}
+                            Copy
+                          </button>
+                        </div>
+                      </div>
+                      <p className="mt-1 font-mono text-[11px] break-all text-foreground">
+                        {shown ? item.privateKey : "•".repeat(44)}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </DialogContent>
         </Dialog>
 

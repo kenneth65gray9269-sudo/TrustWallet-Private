@@ -1,14 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, History, Search, Settings } from "lucide-react";
+import { ChevronRight, ExternalLink, History, Search, Settings } from "lucide-react";
+import { toast } from "sonner";
 import { CoinIcon } from "@/components/coin-icon";
+import { ExplorerSheet } from "@/components/explorer-sheet";
+import { TransactionDetailSheet } from "@/components/tx-detail-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { WalletShell } from "@/components/wallet-shell";
-import { formatPct, formatUsd, formatUsdFull } from "@/lib/format";
+import { formatAmount, formatPct, formatUsd, formatUsdFull, shortAddress } from "@/lib/format";
 import { loadPerpMarkets, loadPerpMids, type PerpMarket } from "@/lib/perps-feed";
-import { PERP_FEE, positionPnl, usePerps } from "@/lib/perps-store";
-import { holdingAmount, useWallet } from "@/lib/store";
+import { liqPrice, PERP_FEE, positionPnl, usePerps } from "@/lib/perps-store";
+import { notifyWalletMove } from "@/lib/push";
+import { showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
+import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
 import { requestDeviceAuth } from "@/lib/device-lock";
 import { cn } from "@/lib/utils";
 
@@ -60,6 +65,7 @@ function InfinityMark() {
 export function PerpsScreen() {
   const holdings = useWallet((s) => s.holdings);
   const accountEmail = useWallet((s) => s.accountEmail);
+  const accountToken = useWallet((s) => s.accountToken);
   const balance = usePerps((s) => s.balance);
   const positions = usePerps((s) => s.positions);
   const deposit = usePerps((s) => s.deposit);
@@ -79,6 +85,9 @@ export function PerpsScreen() {
   const [amount, setAmount] = useState("");
   const [leverage, setLeverage] = useState(1);
   const [error, setError] = useState("");
+  const [lastMarginTx, setLastMarginTx] = useState<Transaction | null>(null);
+  const [explorerOpen, setExplorerOpen] = useState(false);
+  const [receiptOpen, setReceiptOpen] = useState(false);
 
   const markets = useQuery({ queryKey: ["perp-markets"], queryFn: () => loadPerpMarkets(), staleTime: 30_000, refetchInterval: 30_000 });
   const mids = useQuery({ queryKey: ["perp-mids"], queryFn: () => loadPerpMids(), staleTime: 8_000, refetchInterval: 8_000 });
@@ -125,6 +134,30 @@ export function PerpsScreen() {
       setError(res.error === "insufficient" ? "Not enough USDT in the wallet." : "Enter an amount.");
       return;
     }
+    setLastMarginTx(res.tx);
+    const title = `Sent ${formatAmount(n, 4)} USDT to Perps Margin`;
+    const body = `${formatUsdFull(n)} · Tron (TRC-20)`;
+    toast.success(title, { description: body });
+    useBroadcastBanner.getState().trigger(
+      { coinId: "tether", symbol: "USDT", amount: n, hash: res.tx.hash, direction: "sent" },
+      7000,
+    );
+    showLocalWalletNotification({ title, body, tag: `perps-dep-${res.tx.hash}`, url: "/wallet/perps" });
+    if (import.meta.env.VITE_PAGES !== "true" && accountEmail) {
+      void notifyWalletMove({
+        data: {
+          email: accountEmail,
+          token: accountToken,
+          direction: "sent",
+          symbol: "USDT",
+          amount: n,
+          usd: n,
+          counterparty: res.tx.toAddress ?? "Perps Margin Vault",
+          network: "Tron",
+          hash: res.tx.hash,
+        },
+      }).catch(() => undefined);
+    }
     setDepositOpen(false);
     setAmount("");
     setError("");
@@ -138,6 +171,30 @@ export function PerpsScreen() {
     if (!res.ok) {
       setError(res.error === "insufficient" ? "Not enough free margin." : "Enter an amount.");
       return;
+    }
+    setLastMarginTx(res.tx);
+    const title = `Received +${formatAmount(n, 4)} USDT from Perps Margin`;
+    const body = `${formatUsdFull(n)} credited to Tron (TRC-20) wallet`;
+    toast.success(title, { description: body });
+    useBroadcastBanner.getState().trigger(
+      { coinId: "tether", symbol: "USDT", amount: n, hash: res.tx.hash, direction: "received" },
+      7000,
+    );
+    showLocalWalletNotification({ title, body, tag: `perps-wd-${res.tx.hash}`, url: "/wallet/perps" });
+    if (import.meta.env.VITE_PAGES !== "true" && accountEmail) {
+      void notifyWalletMove({
+        data: {
+          email: accountEmail,
+          token: accountToken,
+          direction: "received",
+          symbol: "USDT",
+          amount: n,
+          usd: n,
+          counterparty: res.tx.fromAddress ?? "Perps Margin Vault",
+          network: "Tron",
+          hash: res.tx.hash,
+        },
+      }).catch(() => undefined);
     }
     setAmount("");
     setError("");
@@ -177,6 +234,8 @@ export function PerpsScreen() {
 
   return (
     <WalletShell home>
+      <ExplorerSheet tx={lastMarginTx} open={explorerOpen} onOpenChange={setExplorerOpen} />
+      <TransactionDetailSheet tx={lastMarginTx} open={receiptOpen} onOpenChange={setReceiptOpen} />
       <div className="mx-auto w-full max-w-md overflow-x-clip px-4 pt-3 pb-36">
         <div className="flex items-center justify-between">
           <div className="flex gap-2">
@@ -210,6 +269,34 @@ export function PerpsScreen() {
             placeholder="Search market"
             className="mt-3 h-11 w-full rounded-full bg-card px-4 text-sm outline-none"
           />
+        ) : null}
+
+        {lastMarginTx ? (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-card px-3.5 py-2.5 text-xs shadow-border">
+            <div className="min-w-0">
+              <p className="font-semibold text-foreground">{lastMarginTx.note ?? "Margin Settlement"}</p>
+              <p className="font-mono text-[11px] text-muted">
+                {formatAmount(lastMarginTx.amount, 4)} USDT · {shortAddress(lastMarginTx.hash, 8, 6)}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setReceiptOpen(true)}
+                className="rounded-full bg-card-elevated px-2.5 py-1 font-semibold text-muted hover:text-foreground"
+              >
+                Receipt
+              </button>
+              <button
+                type="button"
+                onClick={() => setExplorerOpen(true)}
+                className="inline-flex items-center gap-1 rounded-full bg-primary px-3 py-1 font-semibold text-primary-fg"
+              >
+                <span>Explorer</span>
+                <ExternalLink className="size-3" />
+              </button>
+            </div>
+          </div>
         ) : null}
 
         {view === "history" ? (
@@ -386,9 +473,7 @@ export function PerpsScreen() {
               <p className="mt-2 text-xs text-muted">
                 Size {formatUsd((Number(amount) || 0) * leverage)} · Fee {formatUsdFull((Number(amount) || 0) * leverage * PERP_FEE)} · Liq{" "}
                 {formatUsd(
-                  ticket.side === "long"
-                    ? live(ticket.market.coin, ticket.market.mark) * (1 - 0.9 / leverage)
-                    : live(ticket.market.coin, ticket.market.mark) * (1 + 0.9 / leverage),
+                  liqPrice(live(ticket.market.coin, ticket.market.mark), leverage, ticket.side, ticket.market.maxLeverage),
                   true,
                 )}
               </p>

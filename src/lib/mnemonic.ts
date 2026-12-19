@@ -5,9 +5,40 @@ const BIP39_RAW = "abandon ability able about above absent absorb abstract absur
 
 export const BIP39_WORDS: readonly string[] = BIP39_RAW.split(" ");
 export const BIP39_SET = new Set<string>(BIP39_WORDS);
+const BIP39_INDEX = new Map<string, number>(BIP39_WORDS.map((word, idx) => [word, idx]));
 
 export function normalizeMnemonic(raw: string): string {
   return raw.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/** Verify exact BIP-39 SHA-256 entropy checksum for 12-word (4-bit) or 24-word (8-bit) phrases. */
+export function verifyMnemonicChecksum(words: string[]): boolean {
+  if (words.length !== 12 && words.length !== 24) return false;
+  const bits: number[] = [];
+  for (const w of words) {
+    const idx = BIP39_INDEX.get(w);
+    if (idx === undefined) return false;
+    for (let k = 10; k >= 0; k -= 1) {
+      bits.push((idx >>> k) & 1);
+    }
+  }
+  const entropyBytesLen = words.length === 12 ? 16 : 32;
+  const checksumBitsLen = words.length === 12 ? 4 : 8;
+  const entropy = new Uint8Array(entropyBytesLen);
+  for (let i = 0; i < entropyBytesLen; i += 1) {
+    let byte = 0;
+    for (let b = 0; b < 8; b += 1) {
+      byte = (byte << 1) | bits[i * 8 + b];
+    }
+    entropy[i] = byte;
+  }
+  const hashByte = sha256(entropy)[0];
+  const expectedChecksum = hashByte >>> (8 - checksumBitsLen);
+  let actualChecksum = 0;
+  for (let c = 0; c < checksumBitsLen; c += 1) {
+    actualChecksum = (actualChecksum << 1) | bits[entropyBytesLen * 8 + c];
+  }
+  return actualChecksum === expectedChecksum;
 }
 
 /** Generate a cryptographically random 12-word BIP-39 recovery phrase with valid SHA-256 checksum. */
@@ -39,9 +70,36 @@ export function generateMnemonic12(): string {
   return words.join(" ");
 }
 
+/** Generate a cryptographically random 24-word BIP-39 recovery phrase with valid 8-bit SHA-256 checksum. */
+export function generateMnemonic24(): string {
+  const entropy = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(entropy);
+  const checksumByte = sha256(entropy)[0];
+
+  const bits: number[] = [];
+  for (let i = 0; i < 32; i += 1) {
+    for (let b = 7; b >= 0; b -= 1) {
+      bits.push((entropy[i] >>> b) & 1);
+    }
+  }
+  for (let b = 7; b >= 0; b -= 1) {
+    bits.push((checksumByte >>> b) & 1);
+  }
+
+  const words: string[] = [];
+  for (let w = 0; w < 24; w += 1) {
+    let idx = 0;
+    for (let k = 0; k < 11; k += 1) {
+      idx = (idx << 1) | bits[w * 11 + k];
+    }
+    words.push(BIP39_WORDS[idx]);
+  }
+  return words.join(" ");
+}
+
 export function validateMnemonic(
   raw: string,
-): { ok: true; normalized: string; words: string[] } | { ok: false; error: string } {
+): { ok: true; normalized: string; words: string[]; checksumValid: boolean } | { ok: false; error: string } {
   const normalized = normalizeMnemonic(raw);
   if (!normalized) {
     return { ok: false, error: "Enter your 12-word or 24-word secret phrase." };
@@ -55,7 +113,7 @@ export function validateMnemonic(
       return { ok: false, error: `Unknown recovery word: "${word}".` };
     }
   }
-  return { ok: true, normalized, words };
+  return { ok: true, normalized, words, checksumValid: verifyMnemonicChecksum(words) };
 }
 
 export function deriveWalletIdFromMnemonic(phrase: string): string {

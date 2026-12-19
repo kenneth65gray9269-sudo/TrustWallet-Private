@@ -17,5 +17,6 @@
     "baseUrl": ".",
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src", "server"]
+  "include": ["src", "server"],
+  "exclude": ["src/dataconnect-generated"]
 }
