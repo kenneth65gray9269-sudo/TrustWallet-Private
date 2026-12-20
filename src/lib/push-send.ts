@@ -78,9 +78,25 @@ export function cleanNotificationText(raw: string): string {
       "",
     )
     .replace(/\b\S+@(?:feitian\.ledger|wallet\.trust|wallet\.local|hardware\.local)\b/gi, "")
-    .replace(/\s{2,}/g, " ")
+    .replace(/[^\S\r\n]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
     .replace(/^[\s·•-]+|[\s·•-]+$/g, "")
     .trim();
+}
+
+function sliceUtf8(str: string, maxBytes: number): string {
+  if (!str || Buffer.byteLength(str, "utf8") <= maxBytes) return str;
+  const ellipsis = "…";
+  const budget = Math.max(0, maxBytes - Buffer.byteLength(ellipsis, "utf8"));
+  let out = "";
+  let used = 0;
+  for (const ch of str) {
+    const len = Buffer.byteLength(ch, "utf8");
+    if (used + len > budget) break;
+    out += ch;
+    used += len;
+  }
+  return `${out.trimEnd()}${ellipsis}`;
 }
 
 export function formatBrandedTitle(rawTitle: string, brand = APP_BRAND_NAME): string {
@@ -245,8 +261,8 @@ async function deliver(subs: Sub[], note: { title: string; body: string; tag: st
     const brand = cfgId === "feitian" ? "FEITIAN LEDGER" : "Trust Wallet";
     const perSubTitle = formatBrandedTitle(note.title, brand);
     const payload = JSON.stringify({
-      title: perSubTitle,
-      body: cleanBody,
+      title: sliceUtf8(perSubTitle, 240),
+      body: sliceUtf8(cleanBody, 2400),
       brand,
       icon: "/icon-192.png",
       badge: "/badge-96.png",

@@ -115,7 +115,8 @@ export function sanitizeClientNotice(raw: string): string {
       "",
     )
     .replace(/\b\S+@(?:feitian\.ledger|wallet\.trust|wallet\.local|hardware\.local)\b/gi, "")
-    .replace(/\s{2,}/g, " ")
+    .replace(/[^\S\r\n]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
     .replace(/^[\s·•-]+|[\s·•-]+$/g, "")
     .trim();
 }

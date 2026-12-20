@@ -109,12 +109,12 @@ export function WalletShell({
                 </span>
                 <span className="font-mono text-[10px] text-white/45">now</span>
               </div>
-              <p className="mt-0.5 truncate font-display text-sm font-bold leading-snug text-white">
+              <p dir="auto" className="mt-0.5 whitespace-pre-wrap break-words font-display text-sm font-bold leading-snug text-white">
                 {banner.title
                   ? sanitizeClientNotice(banner.title) || "Trust Wallet"
                   : `${banner.direction === "received" ? "Received +" : "Sent -"}${formatAmount(banner.amount ?? 0, 8)} ${banner.symbol ?? ""}`}
               </p>
-              <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/75">
+              <p dir="auto" className="mt-0.5 max-h-[55dvh] overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-white/75">
                 {banner.body
                   ? sanitizeClientNotice(banner.body)
                   : banner.direction === "received"

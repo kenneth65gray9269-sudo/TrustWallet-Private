@@ -52,12 +52,14 @@ function Field({
   onChange,
   onBlur,
   multiline,
+  rows = 3,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   onBlur?: () => void;
   multiline?: boolean;
+  rows?: number;
 }) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -81,11 +83,12 @@ function Field({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onBlur={onBlur}
-          rows={3}
-          className="w-full rounded-md bg-input px-3 py-2 text-sm text-foreground shadow-border outline-none focus-visible:shadow-[0_0_0_1px_var(--color-primary)]"
+          rows={rows}
+          dir="auto"
+          className="w-full resize-y rounded-md bg-input px-3 py-2 text-sm text-foreground shadow-border outline-none focus-visible:shadow-[0_0_0_1px_var(--color-primary)]"
         />
       ) : (
-        <Input value={value} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} />
+        <Input dir="auto" value={value} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} />
       )}
     </div>
   );
@@ -1556,6 +1559,7 @@ function AccountEditor({
             value={userNoticeBody}
             onChange={setUserNoticeBody}
             multiline
+            rows={6}
           />
 
           <Button
@@ -1666,7 +1670,7 @@ function NotifyComposer({ wallets }: { wallets: AccountSummaryRow[] }) {
         </select>
       </div>
       <Field label="Title" value={title} onChange={setTitle} />
-      <Field label="Message" value={body} onChange={setBody} multiline />
+      <Field label="Message" value={body} onChange={setBody} multiline rows={6} />
       <Button type="button" variant="solid" disabled={busy} onClick={() => void send()} className="gap-2">
         <Bell className="size-4" />
         <span>
