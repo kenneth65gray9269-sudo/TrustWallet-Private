@@ -1,4 +1,4 @@
-const CACHE = "trust-shell-v20";
+const CACHE = "trust-shell-v21";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -13,6 +13,8 @@ self.addEventListener("install", (event) => {
           "/icon-512.png",
           "/icon-512-maskable.png",
           "/badge-96.png",
+          "/apple-touch-icon.png",
+          "/apple-splash.png",
         ]),
       ),
   );

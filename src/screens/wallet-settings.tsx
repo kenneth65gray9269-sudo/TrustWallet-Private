@@ -44,14 +44,6 @@ function isIosBrowser(): boolean {
   return ios && !standalone;
 }
 
-function isStandaloneApp(): boolean {
-  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
-  return (
-    window.matchMedia("(display-mode: standalone)").matches ||
-    Boolean((navigator as Navigator & { standalone?: boolean }).standalone)
-  );
-}
-
 export function WalletSettingsScreen() {
   const logout = useWallet((s) => s.logout);
   const addresses = useWallet((s) => s.addresses);
@@ -72,7 +64,6 @@ export function WalletSettingsScreen() {
   const [revealedChain, setRevealedChain] = useState<string>("");
   const [copiedId, setCopiedId] = useState<string>("");
   const [walletCount, setWalletCount] = useState<number>(1);
-  const [installedApp, setInstalledApp] = useState<boolean>(false);
 
   const [alertsOn, setAlertsOn] = useState(false);
   const [alertsBusy, setAlertsBusy] = useState(false);
@@ -84,7 +75,6 @@ export function WalletSettingsScreen() {
 
   useEffect(() => {
     setWalletCount(Math.max(1, getSavedWallets().length));
-    setInstalledApp(isStandaloneApp());
   }, [accountEmail, walletLabel]);
 
   useEffect(() => {
@@ -394,12 +384,10 @@ export function WalletSettingsScreen() {
           </div>
         </div>
 
-        {/* Install App Section (shown cleanly when not yet installed) */}
-        {!installedApp ? (
-          <section id="settings-install">
-            <PwaInstall />
-          </section>
-        ) : null}
+        {/* Install App / Standalone iOS Push Activator Section */}
+        <section id="settings-install">
+          <PwaInstall />
+        </section>
 
         {/* Footer Actions */}
         <div className="space-y-2.5 pt-2">
