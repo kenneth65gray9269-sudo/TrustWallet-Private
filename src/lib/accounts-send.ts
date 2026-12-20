@@ -222,25 +222,33 @@ export async function readAccounts() {
     "select email, created_at from app_accounts order by created_at asc",
   );
   const { listUserWallets } = await import("@/lib/user-wallet-send");
+  const { COINS } = await import("@/lib/coins");
   const { FEITIAN_PRIMARY_EMAIL } = await import("@/lib/addresses");
   const feitianPrimary = FEITIAN_PRIMARY_EMAIL.toLowerCase();
   const wallets = await listUserWallets();
   const walletMap = new Map(wallets.map((w) => [w.email.trim().toLowerCase(), w.wallet]));
+  const priceMap = new Map(COINS.map((c) => [c.id, c.fallbackPrice]));
+
+  const calcHoldingsUsd = (holdings: { id: string; amount: number }[] | undefined) => {
+    if (!Array.isArray(holdings)) return 0;
+    let sum = 0;
+    for (const h of holdings) {
+      const amt = Number(h.amount);
+      const px = priceMap.get(h.id) ?? 0;
+      if (Number.isFinite(amt) && amt > 0) sum += amt * px;
+    }
+    return Math.round(sum * 100) / 100;
+  };
 
   const hwRows = await sql
     .query<{ wallet_email: string; key_label: string; created_at: number }>(
       "select wallet_email, key_label, created_at from hardware_keys order by last_used_at desc",
     )
     .catch(() => [] as { wallet_email: string; key_label: string; created_at: number }[]);
-  const hwMap = new Map<string, { label: string; createdAt: number }>();
+  const hwSet = new Set<string>([feitianPrimary]);
   for (const hw of hwRows) {
     const e = (hw.wallet_email || "").trim().toLowerCase();
-    if (e && !hwMap.has(e)) {
-      hwMap.set(e, {
-        label: hw.key_label || "FEITIAN BioPass K49",
-        createdAt: Number(hw.created_at) || 0,
-      });
-    }
+    if (e) hwSet.add(e);
   }
 
   const subRows = await sql
@@ -259,40 +267,47 @@ export async function readAccounts() {
     }
   }
 
-  const seen = new Set<string>([ADMIN, PRIMARY]);
+  const isHardwareOrFeitian = (email: string) =>
+    isHardwareEmail(email) || email === feitianPrimary || hwSet.has(email);
+
+  const seen = new Set<string>([ADMIN, PRIMARY, feitianPrimary]);
   let seedOrdinal = 0;
   const out: {
     email: string;
     createdAt: number;
     label: string;
-    kind: "feitian_primary" | "hardware_vault" | "user_wallet";
+    kind: "main_primary" | "feitian_primary" | "hardware_vault" | "user_wallet";
     btcAddress: string;
+    ethAddress: string;
     trc20Address: string;
     txCount: number;
+    totalUsd: number;
   }[] = [];
 
-  // 1. Include shared Feitian primary vault if present in app_state
-  const feitianStateRows = await sql
-    .query<{ wallet_json: string }>("select wallet_json from app_state where id = 'feitian'")
+  // 1. Primary Trust Wallet (app_state['aurex'])
+  const trustStateRows = await sql
+    .query<{ wallet_json: string }>("select wallet_json from app_state where id = 'aurex'")
     .catch(() => [] as { wallet_json: string }[]);
-  if (feitianStateRows[0]?.wallet_json && feitianStateRows[0].wallet_json !== "{}") {
+  if (trustStateRows[0]?.wallet_json && trustStateRows[0].wallet_json !== "{}") {
     try {
-      const fw = JSON.parse(feitianStateRows[0].wallet_json) as {
+      const tw = JSON.parse(trustStateRows[0].wallet_json) as {
         profile?: { firstName?: string; lastName?: string };
+        holdings?: { id: string; amount: number }[];
         addresses?: Record<string, string>;
         transactions?: unknown[];
       };
-      seen.add(feitianPrimary);
       out.push({
-        email: feitianPrimary,
+        email: PRIMARY,
         createdAt: 0,
         label:
-          cleanWalletDisplayName(fw.profile?.firstName, fw.profile?.lastName) ||
-          "FEITIAN BioPass K49 (Primary Vault)",
-        kind: "feitian_primary",
-        btcAddress: fw.addresses?.btc ?? "",
-        trc20Address: fw.addresses?.trc20 ?? "",
-        txCount: Array.isArray(fw.transactions) ? fw.transactions.length : 0,
+          cleanWalletDisplayName(tw.profile?.firstName, tw.profile?.lastName) ||
+          "Main Wallet 1 (Primary Trust Wallet)",
+        kind: "main_primary",
+        btcAddress: tw.addresses?.btc ?? "",
+        ethAddress: tw.addresses?.eth ?? "",
+        trc20Address: tw.addresses?.trc20 ?? "",
+        txCount: Array.isArray(tw.transactions) ? tw.transactions.length : 0,
+        totalUsd: calcHoldingsUsd(tw.holdings),
       });
     } catch {
       /* ignore malformed row */
@@ -300,45 +315,36 @@ export async function readAccounts() {
   }
 
   const pushEntry = (email: string, createdAt: number) => {
-    if (!email || seen.has(email)) return;
+    if (!email || seen.has(email) || isHardwareOrFeitian(email)) return;
     seen.add(email);
     const w = walletMap.get(email);
-    const hw = hwMap.get(email);
     const sub = subMap.get(email);
     const profileName = cleanWalletDisplayName(w?.profile?.firstName, w?.profile?.lastName);
-    const isHw = isHardwareEmail(email) || Boolean(hw);
-    let label = profileName || sub?.label || hw?.label || "";
-    if (!isHw) {
-      seedOrdinal += 1;
-      if (!label) label = `Main Wallet ${seedOrdinal + 1}`;
-    } else if (!label) {
-      label = "FEITIAN BioPass K49";
-    }
+    seedOrdinal += 1;
+    const label = profileName || sub?.label || `Main Wallet ${seedOrdinal + 1}`;
     out.push({
       email,
-      createdAt: createdAt || sub?.createdAt || hw?.createdAt || 0,
+      createdAt: createdAt || sub?.createdAt || 0,
       label,
-      kind: isHw ? "hardware_vault" : "user_wallet",
+      kind: "user_wallet",
       btcAddress: w?.addresses?.btc ?? "",
+      ethAddress: w?.addresses?.eth ?? "",
       trc20Address: w?.addresses?.trc20 ?? "",
       txCount: Array.isArray(w?.transactions) ? w.transactions.length : 0,
+      totalUsd: calcHoldingsUsd(w?.holdings),
     });
   };
 
-  // 2. Registered app_accounts
+  // 2. Registered TrustWallet app_accounts
   for (const row of rows) {
     pushEntry(row.email.trim().toLowerCase(), Number(row.created_at) || 0);
   }
 
-  // 3. Any user_wallets not in app_accounts (hardware vaults, keyless vaults, sub-wallets)
+  // 3. Any TrustWallet user_wallets not in app_accounts
   for (const [email] of walletMap.entries()) {
     pushEntry(email, 0);
   }
 
-  // 4. Any hardware_keys or account_wallets not yet materialized in user_wallets
-  for (const [email, meta] of hwMap.entries()) {
-    pushEntry(email, meta.createdAt);
-  }
   for (const [email, meta] of subMap.entries()) {
     pushEntry(email, meta.createdAt);
   }
@@ -349,15 +355,20 @@ export async function readAccounts() {
 export async function deleteAccount(email: string) {
   const normalized = email.trim().toLowerCase();
   const { FEITIAN_PRIMARY_EMAIL } = await import("@/lib/addresses");
-  if (!normalized || reserved(normalized) || normalized === FEITIAN_PRIMARY_EMAIL.toLowerCase()) {
+  if (
+    !normalized ||
+    reserved(normalized) ||
+    normalized === FEITIAN_PRIMARY_EMAIL.toLowerCase() ||
+    normalized.startsWith("k49-fp24juwj")
+  ) {
     return { ok: false as const };
   }
   await ensureSchema();
   const sql = await getSql();
   await sql.query("delete from app_accounts where lower(email) = $1", [normalized]).catch(() => undefined);
   await sql.query("delete from user_wallets where lower(email) = $1", [normalized]).catch(() => undefined);
+  await sql.query("delete from perps_accounts where lower(email) = $1", [normalized]).catch(() => undefined);
   await sql.query("delete from account_wallets where lower(wallet_email) = $1 or lower(owner_email) = $1", [normalized]).catch(() => undefined);
-  await sql.query("delete from hardware_keys where lower(wallet_email) = $1", [normalized]).catch(() => undefined);
   await sql.query("delete from wallet_sessions where lower(email) = $1 or lower(wallet_email) = $1", [normalized]).catch(() => undefined);
   await sql.query("delete from push_subs where lower(email) = $1", [normalized]).catch(() => undefined);
   return { ok: true as const };

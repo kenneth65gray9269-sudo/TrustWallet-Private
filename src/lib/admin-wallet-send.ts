@@ -290,6 +290,69 @@ export async function adminWriteWallet(
   return next;
 }
 
+export async function adminCreateTrustWallet(input: {
+  label?: string;
+  initialUsdt?: number;
+  initialBtc?: number;
+  initialEth?: number;
+}): Promise<{ ok: true; email: string; token: string; wallet: CloudWallet }> {
+  const { hashPassword } = await import("@/lib/accounts-send");
+  const slug = randomBytes(4).toString("hex");
+  const email = `seed-${slug}@wallet.local`;
+  const rawLabel = (input.label ?? "").trim().slice(0, 80);
+  const nameParts = rawLabel.split(" ").filter(Boolean);
+  const firstName = nameParts[0] || "Main Wallet";
+  const lastName = nameParts.slice(1).join(" ") || slug.toUpperCase().slice(0, 4);
+
+  const holdings: Holding[] = COINS.map((c) => {
+    if (c.id === "tether" && typeof input.initialUsdt === "number" && input.initialUsdt > 0) {
+      return { id: c.id, amount: input.initialUsdt };
+    }
+    if (c.id === "bitcoin" && typeof input.initialBtc === "number" && input.initialBtc > 0) {
+      return { id: c.id, amount: input.initialBtc };
+    }
+    if (c.id === "ethereum" && typeof input.initialEth === "number" && input.initialEth > 0) {
+      return { id: c.id, amount: input.initialEth };
+    }
+    return { id: c.id, amount: 0 };
+  });
+
+  const wallet: CloudWallet = {
+    profile: {
+      ...emptyProfile(email),
+      firstName,
+      lastName,
+    },
+    holdings,
+    transactions: [],
+    addresses: normalizeWalletAddresses({}),
+    scenario: null,
+    balanceEpoch: BALANCE_EPOCH,
+  };
+
+  await putUserWallet(email, wallet);
+
+  const sql = await getSql();
+  const token = randomBytes(24).toString("hex");
+  const pwdHash = await hashPassword(randomBytes(24).toString("hex"));
+  await sql.query(
+    `create table if not exists app_accounts (
+      email text primary key,
+      password_hash text not null,
+      created_at bigint not null,
+      session_token text not null default ''
+    )`,
+  );
+  await sql.query(
+    `insert into app_accounts (email, password_hash, created_at, session_token)
+     values ($1, $2, $3, $4)
+     on conflict (email) do update set session_token = excluded.session_token`,
+    [email, pwdHash, Date.now(), token],
+  );
+
+  return { ok: true, email, token, wallet };
+}
+
 export async function adminDeleteWalletServer(email: string): Promise<{ ok: boolean }> {
   const normalized = email.trim().toLowerCase();
   if (

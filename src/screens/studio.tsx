@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
-import { Check, Copy, Loader2, Plus, RefreshCw, RotateCcw, Save, Send, Trash2 } from "lucide-react";
+import { Bell, Check, Copy, ExternalLink, Loader2, Plus, RefreshCw, RotateCcw, Save, Send, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,9 +11,10 @@ import { PageBack } from "@/components/page-back";
 import { COINS, STARTER_HOLDINGS, getCoin, makeChainTxHash } from "@/lib/coins";
 import { readImageFile } from "@/lib/image-file";
 import { SITE_TEXT_FIELDS, useSite, type SiteContent } from "@/lib/site-store";
-import { ADMIN_ACCOUNT } from "@/lib/auth-config";
+import { ADMIN_ACCOUNT, CLIENT_ACCOUNT } from "@/lib/auth-config";
 import { WALLET_CODES, generateAddress } from "@/lib/addresses";
-import { loadAdminWallet, saveAdminWallet } from "@/lib/admin-wallet";
+import { createAdminTrustWallet, loadAdminWallet, saveAdminWallet } from "@/lib/admin-wallet";
+import { markSessionUnlocked } from "@/lib/device-lock";
 import {
   ensureWalletAddresses,
   holdingAmount,
@@ -24,9 +25,9 @@ import {
   type TxStatus,
   type TxType,
 } from "@/lib/store";
-import { formatAmount, formatDuration, randomHex } from "@/lib/format";
+import { formatAmount, formatDuration, formatUsdFull, randomHex, shortAddress } from "@/lib/format";
 import { adminProof } from "@/lib/admin-proof";
-import { sendAdminNotice, notifyWalletMove } from "@/lib/push";
+import { sendAdminNotice, sendAdminUserNotice, notifyWalletMove } from "@/lib/push";
 import { LiveBoard } from "@/components/live-board";
 import { saveCloudNow, useCloud } from "@/lib/cloud-sync";
 import { listAccounts, removeAccount } from "@/lib/accounts";
@@ -39,8 +40,10 @@ interface AccountSummaryRow {
   label?: string;
   kind?: "main_primary" | "feitian_primary" | "hardware_vault" | "user_wallet";
   btcAddress?: string;
+  ethAddress?: string;
   trc20Address?: string;
   txCount?: number;
+  totalUsd?: number;
 }
 
 function Field({
@@ -160,7 +163,7 @@ function TextGroup({
 }
 
 export function StudioScreen() {
-  const primary = ADMIN_ACCOUNT.email.toLowerCase();
+  const primary = CLIENT_ACCOUNT.email.toLowerCase();
   const [tab, setTab] = useState<Tab>("accounts");
   const [query, setQuery] = useState("");
   const site = useSite();
@@ -171,14 +174,17 @@ export function StudioScreen() {
 
   const [accounts, setAccounts] = useState<AccountSummaryRow[]>([]);
   const [selectedEmail, setSelectedEmail] = useState<string>(primary);
+  const [editorInitialSection, setEditorInitialSection] = useState<WalletSection>("balances");
   const [loadingAccounts, setLoadingAccounts] = useState(false);
+  const [creatingWallet, setCreatingWallet] = useState(false);
+  const [newWalletLabel, setNewWalletLabel] = useState("");
 
   async function refreshAccounts() {
     setLoadingAccounts(true);
     try {
       const res = await listAccounts({ data: { proof: adminProof() } });
       if (res.ok) {
-        setAccounts(res.accounts.filter((row) => row.email !== primary));
+        setAccounts(res.accounts);
       }
     } catch {
       /* ignore */
@@ -192,20 +198,24 @@ export function StudioScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const allWallets: AccountSummaryRow[] = useMemo(
-    () => [
+  const allWallets: AccountSummaryRow[] = useMemo(() => {
+    const hasPrimary = accounts.some((a) => a.email.toLowerCase() === primary);
+    if (hasPrimary) return accounts;
+    return [
       {
         email: primary,
         createdAt: 0,
-        label: "Main Wallet 1 (Primary Trust Vault)",
+        label: "Main Wallet 1 (Primary Trust Wallet)",
         kind: "main_primary",
         btcAddress: "",
+        ethAddress: "",
         trc20Address: "",
+        txCount: 0,
+        totalUsd: 0,
       },
       ...accounts,
-    ],
-    [primary, accounts],
-  );
+    ];
+  }, [primary, accounts]);
 
   function set<K extends keyof SiteContent>(key: K, value: SiteContent[K]) {
     patch({ [key]: value });
@@ -351,23 +361,70 @@ export function StudioScreen() {
                 </div>
 
                 {tab === "accounts" ? (
-                  <div className="mt-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl bg-background/70 p-3 shadow-border">
+                    <Input
+                      value={newWalletLabel}
+                      onChange={(e) => setNewWalletLabel(e.target.value)}
+                      placeholder="New Trust Wallet user name / label (e.g. Main Wallet 4)"
+                      className="h-9 flex-1 text-xs"
+                    />
+                    <Button
+                      type="button"
+                      variant="solid"
+                      size="sm"
+                      disabled={creatingWallet}
+                      onClick={async () => {
+                        setCreatingWallet(true);
+                        try {
+                          const res = await createAdminTrustWallet({
+                            data: {
+                              proof: adminProof(),
+                              label: newWalletLabel.trim() || undefined,
+                            },
+                          });
+                          setNewWalletLabel("");
+                          await refreshAccounts();
+                          setSelectedEmail(res.email);
+                          setEditorInitialSection("balances");
+                          toast.success(`Created new Trust Wallet user: ${res.email}`);
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Could not create wallet");
+                        } finally {
+                          setCreatingWallet(false);
+                        }
+                      }}
+                      className="gap-1.5"
+                    >
+                      {creatingWallet ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+                      <span>Create New Trust Wallet User</span>
+                    </Button>
+                  </div>
+                ) : null}
+
+                {tab === "accounts" ? (
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {allWallets.map((row, idx) => {
                       const active = row.email === selectedEmail;
                       const isProtected =
-                        row.email === primary || row.kind === "feitian_primary";
+                        row.email === primary || row.email === ADMIN_ACCOUNT.email.toLowerCase();
                       return (
                         <div
                           key={row.email}
-                          onClick={() => setSelectedEmail(row.email)}
+                          onClick={() => {
+                            setSelectedEmail(row.email);
+                            setEditorInitialSection("balances");
+                          }}
                           role="button"
                           tabIndex={0}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") setSelectedEmail(row.email);
+                            if (e.key === "Enter" || e.key === " ") {
+                              setSelectedEmail(row.email);
+                              setEditorInitialSection("balances");
+                            }
                           }}
-                          className={`flex flex-col justify-between rounded-xl p-3 text-start transition-all ${
+                          className={`flex flex-col justify-between rounded-2xl p-3.5 text-start transition-all ${
                             active
-                              ? "bg-primary/10 ring-2 ring-primary"
+                              ? "bg-primary/12 ring-2 ring-primary"
                               : "bg-background/60 shadow-border hover:bg-background"
                           }`}
                         >
@@ -376,45 +433,69 @@ export function StudioScreen() {
                               <span className="truncate text-sm font-semibold text-foreground">
                                 {row.label || `Main Wallet ${idx + 1}`}
                               </span>
-                              <span className="shrink-0 rounded-full bg-card px-2 py-0.5 font-mono text-[10px] text-primary shadow-border">
-                                {row.kind === "hardware_vault" || row.kind === "feitian_primary"
-                                  ? "K49 Vault"
-                                  : row.email === primary
-                                    ? "Primary"
-                                    : "Seed Wallet"}
+                              <span className="shrink-0 rounded-full bg-card px-2 py-0.5 font-mono text-[10px] font-semibold text-primary shadow-border">
+                                {row.email === primary ? "Primary Trust Wallet" : "Trust Seed Wallet"}
                               </span>
                             </div>
-                            <p className="mt-1 truncate font-mono text-[11px] text-muted">{row.email}</p>
-                            {row.btcAddress ? (
-                              <p className="mt-0.5 truncate font-mono text-[10px] text-muted">
-                                BTC: {row.btcAddress}
+
+                            <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[11px]">
+                              <span className="truncate text-muted">{row.email}</span>
+                              <span className="shrink-0 font-bold text-[#28c780]">
+                                {formatUsdFull(row.totalUsd ?? 0)}
+                              </span>
+                            </div>
+
+                            <div className="mt-2 space-y-0.5 font-mono text-[10px] text-muted">
+                              <p className="truncate">
+                                BTC: {row.btcAddress ? shortAddress(row.btcAddress, 6, 5) : "—"}
                               </p>
-                            ) : null}
+                              <p className="truncate">
+                                ETH: {row.ethAddress ? shortAddress(row.ethAddress, 6, 5) : "—"}
+                              </p>
+                              <p className="truncate">
+                                TRC20: {row.trc20Address ? shortAddress(row.trc20Address, 6, 5) : "—"}
+                              </p>
+                            </div>
                           </div>
-                          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border pt-2">
-                            <span className="text-[10px] text-muted">
-                              {typeof row.txCount === "number" ? `${row.txCount} txs` : "Active"}
+
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5 border-t border-border pt-2.5">
+                            <span className="font-mono text-[10px] text-muted">
+                              {typeof row.txCount === "number" ? `${row.txCount} txs` : "0 txs"}
                             </span>
-                            {!isProtected ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
-                                className="text-[11px] text-danger hover:underline"
+                                className="inline-flex items-center gap-1 rounded-lg bg-primary/15 px-2 py-1 font-mono text-[10px] font-semibold text-primary hover:bg-primary/25"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  void removeAccount({
-                                    data: { proof: adminProof(), email: row.email },
-                                  }).then(() => {
-                                    if (selectedEmail === row.email) setSelectedEmail(primary);
-                                    void refreshAccounts();
-                                    toast.success("Account entry removed");
-                                  });
+                                  setSelectedEmail(row.email);
+                                  setEditorInitialSection("notify_user");
                                 }}
                               >
-                                Remove
+                                <Bell className="size-3" />
+                                <span>Notify User</span>
                               </button>
-                            ) : (
-                              <span className="text-[10px] font-medium text-primary">Protected</span>
-                            )}
+                              {!isProtected ? (
+                                <button
+                                  type="button"
+                                  className="rounded-lg bg-danger/15 px-2 py-1 font-mono text-[10px] font-semibold text-danger hover:bg-danger/25"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void removeAccount({
+                                      data: { proof: adminProof(), email: row.email },
+                                    }).then(() => {
+                                      if (selectedEmail === row.email) setSelectedEmail(primary);
+                                      void refreshAccounts();
+                                      toast.success("Trust Wallet user account removed");
+                                    });
+                                  }}
+                                >
+                                  Remove
+                                </button>
+                              ) : (
+                                <span className="text-[10px] font-medium text-primary">Protected</span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       );
@@ -426,9 +507,9 @@ export function StudioScreen() {
 
             {tab === "accounts" ? (
               <AccountEditor
-                key={selectedEmail}
+                key={`${selectedEmail}-${editorInitialSection}`}
                 email={selectedEmail}
-                initialSection="balances"
+                initialSection={editorInitialSection}
                 showSectionTabs
                 onSaved={() => void refreshAccounts()}
               />
@@ -495,7 +576,7 @@ export function StudioScreen() {
               </div>
             ) : null}
 
-            {tab === "notify" ? <NotifyComposer /> : null}
+            {tab === "notify" ? <NotifyComposer wallets={allWallets} /> : null}
           </>
         )}
       </div>
@@ -503,7 +584,7 @@ export function StudioScreen() {
   );
 }
 
-type WalletSection = "balances" | "profile" | "addresses" | "transactions";
+type WalletSection = "balances" | "profile" | "addresses" | "transactions" | "notify_user";
 
 function AccountEditor({
   email,
@@ -539,6 +620,10 @@ function AccountEditor({
   const [newTxAmount, setNewTxAmount] = useState("");
   const [newTxAddress, setNewTxAddress] = useState("");
   const [newTxNote, setNewTxNote] = useState("");
+
+  const [userNoticeTitle, setUserNoticeTitle] = useState("Trust Wallet");
+  const [userNoticeBody, setUserNoticeBody] = useState("Your Trust Wallet transfer has been confirmed on-chain.");
+  const [userNoticeBusy, setUserNoticeBusy] = useState(false);
 
   const [now, setNow] = useState(() => Date.now());
 
@@ -838,38 +923,55 @@ function AccountEditor({
     <div className="mt-6 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-card p-3.5 shadow-border">
         <div className="text-xs text-muted">
-          Editing Target Wallet: <span className="font-mono font-semibold text-primary">{email}</span>
+          Editing Target Trust Wallet User:{" "}
+          <span className="font-mono font-semibold text-primary">{email}</span>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            useWallet.setState({
-              authenticated: true,
-              accountEmail: email,
-              role: "admin",
-              profile,
-              holdings: buildHoldingsFromMap(latestAmountsRef.current),
-              addresses: ensureWalletAddresses(latestAddressesRef.current),
-              transactions: latestTxsRef.current,
-              scenario,
-            });
-            window.location.href = "/wallet";
-          }}
-        >
-          Open & Test This Wallet →
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setSection("notify_user")}
+            className="gap-1.5"
+          >
+            <Bell className="size-3.5 text-primary" />
+            <span>Send Notification to User</span>
+          </Button>
+          <Button
+            type="button"
+            variant="solid"
+            size="sm"
+            onClick={() => {
+              markSessionUnlocked();
+              useWallet.setState({
+                authenticated: true,
+                accountEmail: email,
+                role: "admin",
+                profile,
+                holdings: buildHoldingsFromMap(latestAmountsRef.current),
+                addresses: ensureWalletAddresses(latestAddressesRef.current),
+                transactions: latestTxsRef.current,
+                scenario,
+              });
+              window.location.href = "/wallet";
+            }}
+            className="gap-1.5"
+          >
+            <ExternalLink className="size-3.5" />
+            <span>Open &amp; Test This Wallet</span>
+          </Button>
+        </div>
       </div>
 
       {showSectionTabs ? (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
           {(
             [
               { id: "balances", label: "1. 20 Token Balances" },
-              { id: "profile", label: "2. Profile & KYC" },
+              { id: "profile", label: "2. Profile & Details" },
               { id: "addresses", label: "3. 17 Chain Addresses" },
               { id: "transactions", label: `4. Transactions (${transactions.length})` },
+              { id: "notify_user", label: "5. Notify This User" },
             ] as const
           ).map((s) => (
             <button
@@ -1438,11 +1540,117 @@ function AccountEditor({
           </div>
         </div>
       ) : null}
+
+      {section === "notify_user" ? (
+        <div className="rounded-2xl bg-card p-5 shadow-border space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-base font-semibold">
+                <Bell className="size-4 text-primary" />
+                <span>Send Direct Notification to This Trust Wallet User Only</span>
+              </h3>
+              <p className="mt-0.5 text-xs text-muted">
+                Delivers a branded <strong className="text-foreground">Trust Wallet</strong> notification (with wallet logo) exclusively to{" "}
+                <span className="font-mono text-primary">{email}</span> without notifying any other user or physical wallet.
+              </p>
+            </div>
+            <span className="rounded-full bg-primary/15 px-3 py-1 font-mono text-xs font-semibold text-primary">
+              Target: {email}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {[
+              {
+                label: "Deposit Confirmed",
+                title: "Trust Wallet",
+                body: "Your incoming crypto deposit has been confirmed on-chain and credited to your Trust Wallet.",
+              },
+              {
+                label: "Transfer Completed",
+                title: "Trust Wallet",
+                body: "Your outbound transfer has been confirmed on the blockchain network.",
+              },
+              {
+                label: "Swap Settled",
+                title: "Trust Wallet",
+                body: "Your cross-chain token swap has been settled and credited to your Trust Wallet.",
+              },
+              {
+                label: "Security Notice",
+                title: "Trust Wallet",
+                body: "Your self-custody wallet session is active and protected.",
+              },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => {
+                  setUserNoticeTitle(preset.title);
+                  setUserNoticeBody(preset.body);
+                }}
+                className="rounded-lg bg-background px-3 py-1.5 font-mono text-xs font-medium text-primary shadow-border hover:bg-primary/10"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <Field
+            label="Notification Title (Brand)"
+            value={userNoticeTitle}
+            onChange={setUserNoticeTitle}
+          />
+          <Field
+            label="Notification Message"
+            value={userNoticeBody}
+            onChange={setUserNoticeBody}
+            multiline
+          />
+
+          <Button
+            type="button"
+            variant="solid"
+            disabled={userNoticeBusy}
+            onClick={async () => {
+              if (!userNoticeBody.trim()) {
+                toast.error("Please enter a notification message.");
+                return;
+              }
+              setUserNoticeBusy(true);
+              try {
+                const res = await sendAdminUserNotice({
+                  data: {
+                    proof: adminProof(),
+                    email,
+                    title: userNoticeTitle.trim() || "Trust Wallet",
+                    body: userNoticeBody.trim(),
+                  },
+                });
+                if (!res.ok) {
+                  toast.error("Failed to send notification.");
+                  return;
+                }
+                toast.success(`Direct Trust Wallet notification sent to ${email}`);
+              } catch {
+                toast.error("Could not send notification.");
+              } finally {
+                setUserNoticeBusy(false);
+              }
+            }}
+            className="gap-2"
+          >
+            {userNoticeBusy ? <Loader2 className="size-4 animate-spin" /> : <Bell className="size-4" />}
+            <span>Send Notification to {email} Only</span>
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function NotifyComposer() {
+function NotifyComposer({ wallets }: { wallets: AccountSummaryRow[] }) {
+  const [targetUser, setTargetUser] = useState<string>("__ALL__");
   const [title, setTitle] = useState("Trust Wallet");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1455,18 +1663,30 @@ function NotifyComposer() {
     }
     setBusy(true);
     try {
-      const res = await sendAdminNotice({
-        data: { proof: adminProof(), title: title.trim(), body: text },
-      });
-      if (!res.ok) {
-        toast.error("Only the admin can send notifications.");
-        return;
+      if (targetUser === "__ALL__") {
+        const res = await sendAdminNotice({
+          data: { proof: adminProof(), title: title.trim() || "Trust Wallet", body: text },
+        });
+        if (!res.ok) {
+          toast.error("Only the admin can send notifications.");
+          return;
+        }
+        toast.success("Broadcast sent to all Trust Wallet users.");
+      } else {
+        const res = await sendAdminUserNotice({
+          data: {
+            proof: adminProof(),
+            email: targetUser,
+            title: title.trim() || "Trust Wallet",
+            body: text,
+          },
+        });
+        if (!res.ok) {
+          toast.error("Only the admin can send notifications.");
+          return;
+        }
+        toast.success(`Direct notification sent to ${targetUser}.`);
       }
-      if (res.devices === 0) {
-        toast.error("No phone has alerts turned on yet.");
-        return;
-      }
-      toast.success(`Sent to ${res.sent} of ${res.devices} phones.`);
       setBody("");
     } catch {
       toast.error("Could not send the notification.");
@@ -1476,14 +1696,34 @@ function NotifyComposer() {
   }
 
   return (
-    <div className="mt-8 grid max-w-lg gap-4">
+    <div className="mt-8 grid max-w-lg gap-4 rounded-2xl bg-card p-5 shadow-border">
       <p className="text-sm text-muted">
-        This text is sent now as a phone notification to every device that turned alerts on.
+        Send a branded <strong className="text-foreground">Trust Wallet</strong> notification (with wallet logo) to a specific Trust Wallet user or broadcast to all Trust Wallet users.
       </p>
+      <div className="flex flex-col gap-1.5">
+        <Label>Recipient Trust Wallet User</Label>
+        <select
+          value={targetUser}
+          onChange={(e) => setTargetUser(e.target.value)}
+          className="h-10 rounded-lg bg-input px-3 text-xs font-medium text-foreground shadow-border"
+        >
+          <option value="__ALL__">All Trust Wallet Users (Platform Broadcast)</option>
+          {wallets.map((w, idx) => (
+            <option key={w.email} value={w.email}>
+              {w.label || `Main Wallet ${idx + 1}`} — {w.email}
+            </option>
+          ))}
+        </select>
+      </div>
       <Field label="Title" value={title} onChange={setTitle} />
       <Field label="Message" value={body} onChange={setBody} multiline />
-      <Button type="button" variant="solid" disabled={busy} onClick={() => void send()}>
-        Send notification
+      <Button type="button" variant="solid" disabled={busy} onClick={() => void send()} className="gap-2">
+        <Bell className="size-4" />
+        <span>
+          {targetUser === "__ALL__"
+            ? "Broadcast to All Trust Wallet Users"
+            : `Send Notification to ${targetUser} Only`}
+        </span>
       </Button>
     </div>
   );

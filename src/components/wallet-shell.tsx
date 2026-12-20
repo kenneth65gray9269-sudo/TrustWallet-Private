@@ -39,7 +39,8 @@ export function WalletShell({
 }) {
   const logout = useWallet((s) => s.logout);
   const banner = useBroadcastBanner((s) => s.active);
-  const bannerCoin = banner ? COIN_BY_ID[banner.coinId] : undefined;
+  const dismissBanner = useBroadcastBanner((s) => s.dismiss);
+  const bannerCoin = banner?.coinId ? COIN_BY_ID[banner.coinId] : undefined;
   const copy = t();
   const site = useSite();
   const role = useWallet((s) => s.role);
@@ -88,13 +89,40 @@ export function WalletShell({
       <WalletDrawerHost />
       {banner ? (
         <div className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-4">
-          <div className="pointer-events-auto inline-flex items-center gap-2.5 rounded-full border border-white/10 bg-[#1e2026]/95 px-4 py-2 text-sm font-medium text-white shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur-md">
-            {bannerCoin ? <CoinIcon id={bannerCoin.id} symbol={bannerCoin.symbol} size={20} /> : null}
-            <span>
-              {banner.direction === "received" ? "Received +" : "Sent "}
-              {formatAmount(banner.amount, 8)} {banner.symbol}
-            </span>
-          </div>
+          <button
+            type="button"
+            onClick={dismissBanner}
+            className="pointer-events-auto flex w-full max-w-md items-start gap-3.5 rounded-3xl border border-[#4844f4]/40 bg-[#171923]/95 p-3.5 text-left text-white shadow-[0_24px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl transition-all"
+          >
+            <div className="relative flex size-11 shrink-0 items-center justify-center rounded-2xl border border-[#4844f4]/30 bg-[#1f2230] shadow-inner">
+              <LogoMark size={28} />
+              {bannerCoin ? (
+                <span className="absolute -right-1 -bottom-1 rounded-full bg-[#171923] p-0.5">
+                  <CoinIcon id={bannerCoin.id} symbol={bannerCoin.symbol} size={15} />
+                </span>
+              ) : null}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-display text-[11px] font-bold tracking-wide text-[#7c79ff]">
+                  Trust Wallet
+                </span>
+                <span className="font-mono text-[10px] text-white/45">now</span>
+              </div>
+              <p className="mt-0.5 truncate font-display text-sm font-bold leading-snug text-white">
+                {banner.title
+                  ? banner.title
+                  : `${banner.direction === "received" ? "Received +" : "Sent -"}${formatAmount(banner.amount ?? 0, 8)} ${banner.symbol ?? ""}`}
+              </p>
+              <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/75">
+                {banner.body
+                  ? banner.body
+                  : banner.direction === "received"
+                    ? "Incoming transfer confirmed in your Trust Wallet"
+                    : "Transfer confirmed on-chain"}
+              </p>
+            </div>
+          </button>
         </div>
       ) : null}
       {chromeless ? (

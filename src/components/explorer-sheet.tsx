@@ -693,9 +693,9 @@ export function ExplorerSheet({
 
             <div className="flex items-center gap-2">
               {loadingLookup ? (
-                <Loader2 className="size-4 animate-spin text-[#05d18c]" />
+                <Loader2 className="size-4 animate-spin text-[#28c780]" />
               ) : (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#05d18c]/15 px-2.5 py-1 text-[11px] font-semibold text-[#05d18c]">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#28c780]/15 px-2.5 py-1 text-[11px] font-semibold text-[#28c780]">
                   <CheckCircle2 className="size-3.5" />
                   {viewMode === "address" ? "Live Ledger" : telemetry.confirmLabel}
                 </span>
@@ -726,12 +726,12 @@ export function ExplorerSheet({
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Search any Wallet Address (T..., 0x..., bc1...) or TxID..."
-                className="h-9 w-full rounded-xl border border-white/12 bg-[#090c12] pr-2.5 pl-8 font-mono text-[11px] text-white placeholder:text-zinc-500 focus:border-[#05d18c] focus:outline-none"
+                className="h-9 w-full rounded-xl border border-white/12 bg-[#090c12] pr-2.5 pl-8 font-mono text-[11px] text-white placeholder:text-zinc-500 focus:border-[#28c780] focus:outline-none"
               />
             </div>
             <button
               type="submit"
-              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-[#05d18c] px-3.5 font-display text-xs font-bold text-[#04120a] hover:bg-[#05d18c]/90"
+              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-[#4844f4] px-3.5 font-display text-xs font-bold text-white hover:bg-[#5b57f5]"
             >
               <Search className="size-3.5" />
               <span>Inspect</span>
@@ -759,7 +759,7 @@ export function ExplorerSheet({
               className={cn(
                 "rounded-lg px-2.5 py-1 font-mono text-[10px] font-semibold transition-all",
                 viewMode === "address" && inspectedAddress.toLowerCase() === fromAddr.toLowerCase()
-                  ? "bg-[#05d18c] font-bold text-[#04120a]"
+                  ? "bg-[#4844f4] font-bold text-white"
                   : "border border-white/10 bg-[#141923] text-zinc-300 hover:text-white",
               )}
             >
@@ -771,7 +771,7 @@ export function ExplorerSheet({
               className={cn(
                 "rounded-lg px-2.5 py-1 font-mono text-[10px] font-semibold transition-all",
                 viewMode === "address" && inspectedAddress.toLowerCase() === toAddr.toLowerCase()
-                  ? "bg-[#05d18c] font-bold text-[#04120a]"
+                  ? "bg-[#4844f4] font-bold text-white"
                   : "border border-white/10 bg-[#141923] text-zinc-300 hover:text-white",
               )}
             >
@@ -783,7 +783,7 @@ export function ExplorerSheet({
               className={cn(
                 "rounded-lg px-2.5 py-1 font-mono text-[10px] font-semibold transition-all",
                 viewMode === "address" && inspectedAddress.toLowerCase() === myWalletAddr.toLowerCase()
-                  ? "bg-[#05d18c] font-bold text-[#04120a]"
+                  ? "bg-[#4844f4] font-bold text-white"
                   : "border border-white/10 bg-[#141923] text-zinc-300 hover:text-white",
               )}
             >
@@ -795,11 +795,11 @@ export function ExplorerSheet({
         {/* MODE A: WALLET ADDRESS FULL HISTORICAL EXPLORER VIEW */}
         {viewMode === "address" && addressLookup ? (
           <div className="space-y-4 px-4 py-4 pb-8">
-            <div className="rounded-2xl border border-[#05d18c]/35 bg-[#141923] p-4">
+            <div className="rounded-2xl border border-[#28c780]/35 bg-[#141923] p-4">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[#05d18c]/20 px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#05d18c] uppercase">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#28c780]/20 px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#28c780] uppercase">
                       <ShieldCheck className="size-3" />
                       {addressLookup.chainName}
                     </span>
@@ -814,13 +814,13 @@ export function ExplorerSheet({
                     <button
                       type="button"
                       onClick={() => void copyVal("inspected-addr", addressLookup.address)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/8 px-2.5 py-1 font-mono text-[10px] font-semibold text-[#05d18c] hover:bg-white/15"
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/8 px-2.5 py-1 font-mono text-[10px] font-semibold text-[#28c780] hover:bg-white/15"
                     >
                       {copiedKey === "inspected-addr" ? <Check className="size-3" /> : <Copy className="size-3" />}
                       <span>{copiedKey === "inspected-addr" ? "Copied" : "Copy Address"}</span>
                     </button>
                     <span className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400">
-                      <Clock className="size-3 text-[#05d18c]" />
+                      <Clock className="size-3 text-[#28c780]" />
                       First Seen:{" "}
                       {addressLookup.firstSeenAt
                         ? new Date(addressLookup.firstSeenAt).toLocaleDateString()
@@ -844,7 +844,7 @@ export function ExplorerSheet({
               <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 <div className="rounded-xl border border-white/8 bg-[#0d1017] p-3">
                   <p className="font-mono text-[10px] text-zinc-400 uppercase">Current Balance</p>
-                  <p className="mt-1 font-mono text-sm font-bold text-[#05d18c] tabular">
+                  <p className="mt-1 font-mono text-sm font-bold text-[#28c780] tabular">
                     {formatUsdFull(addressLookup.coins.reduce((s, c) => s + c.usdValue, 0))}
                   </p>
                   <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
@@ -854,7 +854,7 @@ export function ExplorerSheet({
 
                 <div className="rounded-xl border border-white/8 bg-[#0d1017] p-3">
                   <p className="font-mono text-[10px] text-zinc-400 uppercase">Total Received</p>
-                  <p className="mt-1 font-mono text-sm font-bold text-[#05d18c] tabular">
+                  <p className="mt-1 font-mono text-sm font-bold text-[#28c780] tabular">
                     +{formatUsdFull(addressLookup.totalReceivedUsd)}
                   </p>
                   <p className="mt-0.5 truncate font-mono text-[10px] text-zinc-400">
@@ -885,7 +885,7 @@ export function ExplorerSheet({
 
               <div className="mt-3.5 space-y-1.5">
                 <p className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-zinc-400 uppercase">
-                  <Layers className="size-3 text-[#05d18c]" />
+                  <Layers className="size-3 text-[#28c780]" />
                   <span>Token Holdings on This Address</span>
                 </p>
                 <div className="grid gap-2 sm:grid-cols-2">
@@ -905,7 +905,7 @@ export function ExplorerSheet({
                         <p className="font-bold text-white">
                           {formatAmount(c.balance, 6)} {c.symbol}
                         </p>
-                        <p className="text-[10px] text-[#05d18c]">{formatUsdFull(c.usdValue)}</p>
+                        <p className="text-[10px] text-[#28c780]">{formatUsdFull(c.usdValue)}</p>
                       </div>
                     </div>
                   ))}
@@ -949,7 +949,7 @@ export function ExplorerSheet({
                       className={cn(
                         "rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold",
                         historyFilter === tab.id
-                          ? "bg-[#05d18c] text-[#04120a]"
+                          ? "bg-[#28c780] text-[#04120a]"
                           : "border border-white/10 bg-[#0d1017] text-zinc-300 hover:text-white",
                       )}
                     >
@@ -978,7 +978,7 @@ export function ExplorerSheet({
                     return (
                       <div
                         key={`${item.id}-${item.hash}`}
-                        className="rounded-xl border border-white/8 bg-[#0d1017] p-3 text-xs hover:border-[#05d18c]/40"
+                        className="rounded-xl border border-white/8 bg-[#0d1017] p-3 text-xs hover:border-[#28c780]/40"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -986,7 +986,7 @@ export function ExplorerSheet({
                               className={cn(
                                 "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase",
                                 isIn
-                                  ? "bg-[#05d18c]/20 text-[#05d18c]"
+                                  ? "bg-[#28c780]/20 text-[#28c780]"
                                   : isSwap
                                     ? "bg-sky-500/20 text-sky-300"
                                     : "bg-amber-500/20 text-amber-300",
@@ -1017,7 +1017,7 @@ export function ExplorerSheet({
                           <span
                             className={cn(
                               "font-mono text-xs font-bold tabular",
-                              isIn ? "text-[#05d18c]" : "text-white",
+                              isIn ? "text-[#28c780]" : "text-white",
                             )}
                           >
                             {isIn ? "+" : isSwap ? "" : "-"}
@@ -1070,25 +1070,15 @@ export function ExplorerSheet({
                 </div>
               )}
 
-              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <div className="mt-3">
                 <a
                   href={`/wallet/tx/${encodeURIComponent(addressLookup.address)}`}
                   target="_blank"
                   rel="noreferrer"
                   onClick={() => markSystemPromptBusy(4000)}
-                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#5b57f5]/20 text-xs font-semibold text-[#8e8bff] hover:bg-[#5b57f5]/30"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#4844f4] font-display text-xs font-semibold text-white shadow-lg transition-colors hover:bg-[#5b57f5]"
                 >
-                  <span>Open Full Address Explorer Page</span>
-                  <ExternalLink className="size-3.5" />
-                </a>
-                <a
-                  href={explorer.addressUrl(addressLookup.address)}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={() => markSystemPromptBusy(4000)}
-                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-white/5 text-xs font-semibold text-zinc-300 hover:bg-white/10 hover:text-white"
-                >
-                  <span>Reference {explorer.domain}</span>
+                  <span>Open Full {addressLookup.chainName} Dedicated Blockchain Explorer</span>
                   <ExternalLink className="size-3.5" />
                 </a>
               </div>
@@ -1109,7 +1099,7 @@ export function ExplorerSheet({
                 >
                   {copiedKey === "txid" ? (
                     <>
-                      <Check className="size-3.5 text-[#05d18c]" />
+                      <Check className="size-3.5 text-[#28c780]" />
                       Copied
                     </>
                   ) : (
@@ -1147,7 +1137,7 @@ export function ExplorerSheet({
                 <p className="mt-1 font-mono text-xs font-semibold text-white tabular">
                   {telemetry.feePrimary}
                 </p>
-                <p className="mt-0.5 text-[11px] text-[#05d18c] tabular">{formatUsdFull(feeUsd)}</p>
+                <p className="mt-0.5 text-[11px] text-[#28c780] tabular">{formatUsdFull(feeUsd)}</p>
               </div>
 
               <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
@@ -1155,7 +1145,7 @@ export function ExplorerSheet({
                 <p className="mt-1 font-mono text-xs font-semibold text-white tabular">
                   {telemetry.feeRatePrimary}
                 </p>
-                <p className="mt-0.5 inline-block rounded bg-[#05d18c]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#05d18c]">
+                <p className="mt-0.5 inline-block rounded bg-[#28c780]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#28c780]">
                   {telemetry.feeRateBadge}
                 </p>
               </div>
@@ -1171,7 +1161,7 @@ export function ExplorerSheet({
               <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
                 <p className="text-[11px] text-zinc-400">Features</p>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  <span className="rounded bg-[#05d18c]/15 px-2 py-0.5 text-[10px] font-semibold text-[#05d18c]">
+                  <span className="rounded bg-[#28c780]/15 px-2 py-0.5 text-[10px] font-semibold text-[#28c780]">
                     {telemetry.features[0]}
                   </span>
                   <span className="rounded bg-[#3275ff]/20 px-2 py-0.5 text-[10px] font-semibold text-[#7ca8ff]">
@@ -1204,14 +1194,14 @@ export function ExplorerSheet({
                       <button
                         type="button"
                         onClick={() => inspectAddress(fromAddr)}
-                        className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#05d18c]"
+                        className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#28c780]"
                       >
                         {fromAddr}
                       </button>
                       <button
                         type="button"
                         onClick={() => inspectAddress(fromAddr)}
-                        className="rounded-lg border border-[#05d18c]/35 bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#05d18c]"
+                        className="rounded-lg border border-[#28c780]/35 bg-[#28c780]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#28c780]"
                       >
                         Inspect History →
                       </button>
@@ -1230,13 +1220,13 @@ export function ExplorerSheet({
                     2 Outputs Created (Click Address to Inspect Full History)
                   </p>
                   <div className="mt-1.5 space-y-2">
-                    <div className="rounded-xl border border-[#05d18c]/30 bg-[#0d1017] p-3">
+                    <div className="rounded-xl border border-[#28c780]/30 bg-[#0d1017] p-3">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="rounded bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#05d18c]">
+                        <span className="rounded bg-[#28c780]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#28c780]">
                           #0 Payment
                         </span>
                         <div className="text-right tabular">
-                          <p className="font-mono text-xs font-bold text-[#05d18c]">
+                          <p className="font-mono text-xs font-bold text-[#28c780]">
                             {formatAmount(effectiveTx.amount, 8)} {effectiveTx.symbol}
                           </p>
                           <p className="text-[10px] text-zinc-400">{formatUsdFull(displayUsd)}</p>
@@ -1246,14 +1236,14 @@ export function ExplorerSheet({
                         <button
                           type="button"
                           onClick={() => inspectAddress(toAddr)}
-                          className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#05d18c]"
+                          className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#28c780]"
                         >
                           {toAddr}
                         </button>
                         <button
                           type="button"
                           onClick={() => inspectAddress(toAddr)}
-                          className="rounded-lg border border-[#05d18c]/35 bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#05d18c]"
+                          className="rounded-lg border border-[#28c780]/35 bg-[#28c780]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#28c780]"
                         >
                           Inspect History →
                         </button>
@@ -1301,14 +1291,14 @@ export function ExplorerSheet({
                       <button
                         type="button"
                         onClick={() => inspectAddress(fromAddr)}
-                        className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#05d18c]"
+                        className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#28c780]"
                       >
                         {fromAddr}
                       </button>
                       <button
                         type="button"
                         onClick={() => inspectAddress(fromAddr)}
-                        className="rounded-lg border border-[#05d18c]/35 bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#05d18c]"
+                        className="rounded-lg border border-[#28c780]/35 bg-[#28c780]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#28c780]"
                       >
                         Inspect History →
                       </button>
@@ -1321,13 +1311,13 @@ export function ExplorerSheet({
                     </span>
                   </div>
 
-                  <div className="rounded-xl border border-[#05d18c]/30 bg-[#0d1017] p-3">
+                  <div className="rounded-xl border border-[#28c780]/30 bg-[#0d1017] p-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="rounded bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#05d18c]">
+                      <span className="rounded bg-[#28c780]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#28c780]">
                         Recipient (Click to Inspect Address)
                       </span>
                       <div className="text-right tabular">
-                        <p className="font-mono text-xs font-bold text-[#05d18c]">
+                        <p className="font-mono text-xs font-bold text-[#28c780]">
                           {effectiveTx.type === "swap" && effectiveTx.toAmount && effectiveTx.toSymbol
                             ? `+${formatAmount(effectiveTx.toAmount, 8)} ${effectiveTx.toSymbol}`
                             : `+${formatAmount(effectiveTx.amount, 8)} ${effectiveTx.symbol}`}
@@ -1339,14 +1329,14 @@ export function ExplorerSheet({
                       <button
                         type="button"
                         onClick={() => inspectAddress(toAddr)}
-                        className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#05d18c]"
+                        className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#28c780]"
                       >
                         {toAddr}
                       </button>
                       <button
                         type="button"
                         onClick={() => inspectAddress(toAddr)}
-                        className="rounded-lg border border-[#05d18c]/35 bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#05d18c]"
+                        className="rounded-lg border border-[#28c780]/35 bg-[#28c780]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#28c780]"
                       >
                         Inspect History →
                       </button>
@@ -1362,7 +1352,7 @@ export function ExplorerSheet({
                         <dd
                           className={
                             row.accent
-                              ? "text-right font-mono text-[11px] font-semibold break-all text-[#05d18c]"
+                              ? "text-right font-mono text-[11px] font-semibold break-all text-[#28c780]"
                               : row.mono
                                 ? "text-right font-mono text-[11px] break-all text-zinc-200"
                                 : "text-right text-zinc-200"
@@ -1386,7 +1376,7 @@ export function ExplorerSheet({
                     Wallet On-Chain State & Key Attestation
                   </h3>
                 </div>
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#05d18c]">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#28c780]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#28c780]">
                   <ShieldCheck className="size-3" />
                   Verified Signer
                 </span>
@@ -1409,7 +1399,7 @@ export function ExplorerSheet({
                     <button
                       type="button"
                       onClick={() => inspectAddress(myWalletAddr)}
-                      className="rounded-lg border border-[#05d18c]/35 bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#05d18c]"
+                      className="rounded-lg border border-[#28c780]/35 bg-[#28c780]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#28c780]"
                     >
                       Full Wallet History →
                     </button>
@@ -1419,7 +1409,7 @@ export function ExplorerSheet({
                 <button
                   type="button"
                   onClick={() => inspectAddress(myWalletAddr)}
-                  className="mt-1 text-left font-mono text-[11px] break-all text-[#05d18c] underline decoration-[#05d18c]/40 underline-offset-4"
+                  className="mt-1 text-left font-mono text-[11px] break-all text-[#28c780] underline decoration-[#28c780]/40 underline-offset-4"
                 >
                   {myWalletAddr}
                 </button>
@@ -1437,7 +1427,7 @@ export function ExplorerSheet({
                 {effectiveTx.type === "swap" && destCoin ? (
                   <div className="flex items-center justify-between gap-3 py-2">
                     <dt className="text-zinc-400">Post-Tx {destCoin.symbol} Balance</dt>
-                    <dd className="text-right font-mono font-semibold text-[#05d18c] tabular">
+                    <dd className="text-right font-mono font-semibold text-[#28c780] tabular">
                       {formatAmount(destCoinBal, 8)} {destCoin.symbol}
                     </dd>
                   </div>
@@ -1490,7 +1480,7 @@ export function ExplorerSheet({
                 <button
                   type="button"
                   onClick={() => inspectAddress(myWalletAddr)}
-                  className="rounded-lg bg-[#05d18c]/15 px-2.5 py-1 font-mono text-[10px] font-bold text-[#05d18c] hover:bg-[#05d18c]/25"
+                  className="rounded-lg bg-[#28c780]/15 px-2.5 py-1 font-mono text-[10px] font-bold text-[#28c780] hover:bg-[#28c780]/25"
                 >
                   View All Address History →
                 </button>
@@ -1506,7 +1496,7 @@ export function ExplorerSheet({
                       className={cn(
                         "flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs",
                         isCurrent
-                          ? "border-[#05d18c]/50 bg-[#05d18c]/10"
+                          ? "border-[#28c780]/50 bg-[#28c780]/10"
                           : "border-white/8 bg-[#0d1017] hover:border-white/20",
                       )}
                     >
@@ -1515,7 +1505,7 @@ export function ExplorerSheet({
                           <span
                             className={cn(
                               "rounded px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase",
-                              isIn ? "bg-[#05d18c]/20 text-[#05d18c]" : "bg-amber-500/20 text-amber-300",
+                              isIn ? "bg-[#28c780]/20 text-[#28c780]" : "bg-amber-500/20 text-amber-300",
                             )}
                           >
                             {item.type.toUpperCase()}
@@ -1533,7 +1523,7 @@ export function ExplorerSheet({
                         </p>
                       </div>
                       <div className="text-right font-mono">
-                        <p className={cn("font-bold", isIn ? "text-[#05d18c]" : "text-white")}>
+                        <p className={cn("font-bold", isIn ? "text-[#28c780]" : "text-white")}>
                           {isIn ? "+" : "-"}
                           {formatAmount(item.amount, 4)} {item.symbol}
                         </p>
@@ -1544,25 +1534,15 @@ export function ExplorerSheet({
                 })}
               </div>
 
-              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <div className="mt-3">
                 <a
                   href={`/wallet/tx/${encodeURIComponent(effectiveTx.hash || effectiveTx.id)}`}
                   target="_blank"
                   rel="noreferrer"
                   onClick={() => markSystemPromptBusy(4000)}
-                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#5b57f5]/20 text-xs font-semibold text-[#8e8bff] hover:bg-[#5b57f5]/30"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#4844f4] font-display text-xs font-semibold text-white shadow-lg transition-colors hover:bg-[#5b57f5]"
                 >
-                  <span>Open Platform Receipt</span>
-                  <ExternalLink className="size-3.5" />
-                </a>
-                <a
-                  href={explorer.txUrl(effectiveTx.hash)}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={() => markSystemPromptBusy(4000)}
-                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-white/5 text-xs font-semibold text-zinc-300 hover:bg-white/10 hover:text-white"
-                >
-                  <span>Open external {explorer.domain}</span>
+                  <span>Open Full {telemetry.brandTitle} Dedicated Blockchain Explorer</span>
                   <ExternalLink className="size-3.5" />
                 </a>
               </div>

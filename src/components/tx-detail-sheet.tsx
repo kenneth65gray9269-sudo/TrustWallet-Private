@@ -5,6 +5,7 @@ import { ExplorerSheet } from "@/components/explorer-sheet";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useMarketMap } from "@/hooks/use-markets";
 import { COIN_BY_ID, getCoin, getFeeCoin, getTokenSpec, usdPrice } from "@/lib/coins";
+import { markSystemPromptBusy } from "@/lib/device-lock";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
 import { applyServerWalletSnapshot } from "@/lib/cloud-sync";
@@ -378,14 +379,28 @@ export function TransactionDetailSheet({
             ) : null}
 
             {tx.hash ? (
-              <button
-                type="button"
-                onClick={() => setExplorerOpen(true)}
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#5b57f5] font-display text-sm font-semibold text-white transition-colors hover:bg-[#5b57f5]/90"
-              >
-                <span>View wallet &amp; tx on block explorer</span>
-                <ExternalLink className="size-4" />
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExplorerInitialAddress(undefined);
+                    setExplorerOpen(true);
+                  }}
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#4844f4] font-display text-sm font-semibold text-white transition-colors hover:bg-[#5b57f5]"
+                >
+                  <span>View wallet &amp; tx in quick explorer</span>
+                </button>
+                <a
+                  href={`/wallet/tx/${encodeURIComponent(tx.hash || tx.id)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => markSystemPromptBusy(4000)}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-[#4844f4]/45 bg-[#4844f4]/15 font-display text-xs font-semibold text-[#918eff] transition-colors hover:bg-[#4844f4]/25 hover:text-white"
+                >
+                  <span>Open Dedicated {coin?.chainName ?? tx.symbol} Blockchain Explorer</span>
+                  <ExternalLink className="size-3.5" />
+                </a>
+              </div>
             ) : null}
           </div>
         </DialogContent>

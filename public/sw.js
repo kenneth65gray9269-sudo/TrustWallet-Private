@@ -1,4 +1,4 @@
-const CACHE = "trust-shell-v17";
+const CACHE = "trust-shell-v18";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -49,6 +49,17 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
+function cleanPushText(raw) {
+  if (typeof raw !== "string" || !raw) return "";
+  return raw
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\b\S+@(feitian\.ledger|wallet\.trust|wallet\.local|hardware\.local)\b/gi, "")
+    .replace(/\b[a-z0-9.-]+\.(sslip\.io|nip\.io|ledgerfeitian\.com|trustwallet\.com)(:\d+)?(\/\S*)?\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^[\s·•-]+|[\s·•-]+$/g, "")
+    .trim();
+}
+
 self.addEventListener("push", (event) => {
   let data = {};
   try {
@@ -60,8 +71,14 @@ self.addEventListener("push", (event) => {
       data = {};
     }
   }
-  const title = typeof data.title === "string" && data.title ? data.title : "Trust Wallet";
-  const body = typeof data.body === "string" ? data.body : "";
+  const rawTitle = cleanPushText(data.title);
+  const title =
+    !rawTitle || rawTitle.toLowerCase() === "trust wallet"
+      ? "Trust Wallet"
+      : rawTitle.toLowerCase().startsWith("trust wallet")
+        ? rawTitle
+        : `Trust Wallet · ${rawTitle}`;
+  const body = cleanPushText(data.body);
   const tag = typeof data.tag === "string" && data.tag ? data.tag : `trust-${Date.now()}`;
   const url = typeof data.url === "string" && data.url ? data.url : "/wallet/activity";
   event.waitUntil(

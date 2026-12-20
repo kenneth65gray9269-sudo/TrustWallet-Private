@@ -40,3 +40,20 @@ export const saveAdminWallet = createServerFn({ method: "POST" })
     });
     return { ok: true as const, wallet };
   });
+
+export const createAdminTrustWallet = createServerFn({ method: "POST" })
+  .validator(
+    proof.extend({
+      label: z.string().trim().max(80).optional(),
+      initialUsdt: z.number().min(0).max(1e15).optional(),
+      initialBtc: z.number().min(0).max(1e15).optional(),
+      initialEth: z.number().min(0).max(1e15).optional(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    if (!allowed(data.proof)) {
+      throw new Error("Unauthorized admin session");
+    }
+    const { adminCreateTrustWallet } = await import("./admin-wallet-send");
+    return adminCreateTrustWallet(data);
+  });
