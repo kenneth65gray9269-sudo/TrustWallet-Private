@@ -541,7 +541,17 @@ export function getFeitianDefaultAddresses(): Record<string, string> {
 export function detectAddressCompatibleCoins(rawAddress: string): CoinMeta[] {
   const clean = rawAddress.trim();
   if (!clean || clean.length < 16) return [];
-  return COINS.filter((c) => validateAddress(clean, c.kind));
+  const isSpecificBase58 =
+    validateAddress(clean, "tron") ||
+    validateAddress(clean, "xrp") ||
+    validateAddress(clean, "doge") ||
+    validateAddress(clean, "btc") ||
+    validateAddress(clean, "ltc") ||
+    validateAddress(clean, "polkadot");
+  return COINS.filter((c) => {
+    if (c.kind === "sol" && isSpecificBase58) return false;
+    return validateAddress(clean, c.kind);
+  });
 }
 
 export function normalizeWalletAddresses(

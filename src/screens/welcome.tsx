@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, ChevronLeft, Copy, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
@@ -8,12 +8,11 @@ import {
   getPasscode,
   hasFingerprint,
   markSessionUnlocked,
+  setPasscode,
   verifyFingerprint,
 } from "@/lib/device-lock";
-import { generateMnemonic12, validateMnemonic } from "@/lib/mnemonic";
+import { BIP39_WORDS, generateMnemonic12, validateMnemonic } from "@/lib/mnemonic";
 import { useWallet } from "@/lib/store";
-
-const PASSCODE_KEY = "trust-passcode";
 
 type Step = "home" | "create" | "confirm" | "backup" | "verify_backup" | "import";
 
@@ -71,13 +70,17 @@ export function WelcomeScreen() {
     setStep(getPasscode() ? "import" : "create");
   }
 
+  const finishRef = useRef<(next: string) => void>(() => undefined);
+
+  useEffect(() => {
+    if ((step !== "create" && step !== "confirm") || code.length !== 6) return;
+    const completed = code;
+    const timer = window.setTimeout(() => finishRef.current(completed), 120);
+    return () => window.clearTimeout(timer);
+  }, [code, step]);
+
   function press(digit: string) {
-    setCode((current) => {
-      if (current.length >= 6) return current;
-      const next = current + digit;
-      if (next.length === 6) window.setTimeout(() => finish(next), 120);
-      return next;
-    });
+    setCode((current) => (current.length >= 6 ? current : current + digit));
   }
 
   function finish(next: string) {
@@ -94,7 +97,7 @@ export function WelcomeScreen() {
       toast.error("Passcodes do not match. Try again.");
       return;
     }
-    localStorage.setItem(PASSCODE_KEY, next);
+    setPasscode(next);
     setCode("");
     setFirst("");
     if (intent === "new") {
@@ -104,16 +107,18 @@ export function WelcomeScreen() {
       setStep("import");
     }
   }
+  finishRef.current = finish;
 
   async function fingerprint() {
+    if (!getPasscode()) {
+      toast.error("Please create and confirm a 6-digit passcode first.");
+      return;
+    }
     try {
       const ok = hasFingerprint() ? await verifyFingerprint() : await enrollFingerprint();
       if (!ok) {
         toast.error("Fingerprint was not accepted.");
         return;
-      }
-      if (!getPasscode()) {
-        localStorage.setItem(PASSCODE_KEY, first.length === 6 ? first : "000000");
       }
       setCode("");
       setFirst("");
@@ -329,7 +334,22 @@ export function WelcomeScreen() {
         <div className="mt-6 space-y-4">
           {checkPositions.map((pos) => {
             const targetWord = words[pos] ?? "";
-            const distractors = words.filter((_, idx) => idx !== pos).slice(0, 2);
+            const distractors: string[] = [];
+            const seen = new Set<string>([targetWord]);
+            for (let i = 0; i < words.length && distractors.length < 2; i += 1) {
+              const candidate = words[(pos + i + 1) % words.length];
+              if (candidate && !seen.has(candidate)) {
+                seen.add(candidate);
+                distractors.push(candidate);
+              }
+            }
+            for (let i = 0; i < BIP39_WORDS.length && distractors.length < 2; i += 1) {
+              const candidate = BIP39_WORDS[(pos * 17 + i) % BIP39_WORDS.length];
+              if (!seen.has(candidate)) {
+                seen.add(candidate);
+                distractors.push(candidate);
+              }
+            }
             const options = [targetWord, ...distractors].sort();
             return (
               <div key={pos} className="rounded-2xl border border-white/15 bg-white/10 p-3.5">
@@ -339,7 +359,7 @@ export function WelcomeScreen() {
                     const active = verifyPicks[pos] === opt;
                     return (
                       <button
-                        key={opt}
+                        key={`${pos}-${opt}`}
                         type="button"
                         onClick={() => setVerifyPicks((prev) => ({ ...prev, [pos]: opt }))}
                         className={`rounded-xl py-2.5 font-mono text-xs font-semibold transition-all ${

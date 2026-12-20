@@ -134,7 +134,7 @@ export function tokenStandardBadge(coin: CoinMeta): string {
   return "COIN";
 }
 
-/** Derive deterministic block height & confirmations from tx hash and timestamp */
+/** Derive deterministic block height, confirmations, and chain-specific execution telemetry */
 export function deriveTxChainMeta(hash: string, timestamp: number, chain = "eth", status = "confirmed") {
   let seed = 0;
   for (let i = 0; i < hash.length; i++) {
@@ -145,8 +145,8 @@ export function deriveTxChainMeta(hash: string, timestamp: number, chain = "eth"
     ltc: 2_861_400,
     doge: 5_612_800,
     eth: 21_890_400,
-    trc20: 69_420_100,
-    trx: 69_420_100,
+    trc20: 88_790_000,
+    trx: 88_790_000,
     bnb: 46_810_200,
     sol: 318_500_900,
     xrp: 94_310_500,
@@ -160,19 +160,75 @@ export function deriveTxChainMeta(hash: string, timestamp: number, chain = "eth"
     avax: 57_400_100,
   };
   const base = baseBlocks[chain] ?? 19_500_000;
-  const tronBase = chain === "trc20" || chain === "trx" ? 88_790_000 : base;
-  const blockNumber = status === "pending" ? null : tronBase + (seed % 45_000);
+  const blockNumber = status === "pending" ? null : base + (seed % 45_000);
   const elapsedSec = Math.max(1, Math.floor((Date.now() - timestamp) / 1000));
   const blockTimeSec = chain === "btc" ? 600 : chain === "eth" ? 12 : 3;
   const confirmations =
-    status === "pending"
-      ? Math.min(2, Math.floor(elapsedSec / 8))
-      : Math.max(19, Math.min(4_800, Math.floor(elapsedSec / blockTimeSec) + 19 + (seed % 24)));
+    status === "failed"
+      ? 0
+      : status === "pending"
+        ? Math.min(2, Math.floor(elapsedSec / 8))
+        : Math.max(19, Math.min(4_800, Math.floor(elapsedSec / blockTimeSec) + 19 + (seed % 24)));
   const nonce = (seed % 140) + 1;
-  const confirmedSRs = 19 + (seed % 8);
+  const confirmedSRs = status === "confirmed" ? 19 + (seed % 8) : 0;
   const bandwidth = 310 + (seed % 90);
   const energy = 64_100 + (seed % 1_900);
-  return { blockNumber, confirmations, nonce, confirmedSRs, bandwidth, energy };
+
+  let vsize = 0;
+  let weight = 0;
+  let gasUsed = 21_000;
+  let gasLimit = 65_000;
+
+  if (chain === "btc" || chain === "ltc" || chain === "doge" || chain === "ada") {
+    vsize = 141;
+    weight = 564;
+    gasUsed = 0;
+    gasLimit = 0;
+  } else if (chain === "eth" || chain === "bnb" || chain === "avax" || chain === "pol") {
+    const isContractLike = (seed & 1) === 1;
+    gasUsed = isContractLike ? 46_109 : 21_000;
+    gasLimit = isContractLike ? 65_000 : 21_000;
+  } else if (chain === "sol") {
+    gasUsed = 150;
+    gasLimit = 200_000;
+  } else if (chain === "trc20") {
+    gasUsed = energy;
+    gasLimit = 100_000;
+  } else if (chain === "trx") {
+    gasUsed = bandwidth;
+    gasLimit = 5_000;
+  } else if (chain === "xrp") {
+    gasUsed = 12;
+    gasLimit = 1_000;
+  } else if (chain === "dot") {
+    gasUsed = 145_000;
+    gasLimit = 500_000;
+  } else if (chain === "atom") {
+    gasUsed = 84_200 + (seed % 9_000);
+    gasLimit = 100_000;
+  } else if (chain === "ton") {
+    gasUsed = 5_500;
+    gasLimit = 100_000;
+  } else if (chain === "near") {
+    gasUsed = 45_000;
+    gasLimit = 300_000;
+  } else if (chain === "sui") {
+    gasUsed = 1_500_000;
+    gasLimit = 5_000_000;
+  }
+
+  return {
+    blockNumber,
+    confirmations,
+    nonce,
+    confirmedSRs,
+    bandwidth,
+    energy,
+    vsize,
+    weight,
+    gasUsed,
+    gasLimit,
+  };
 }
 
 /** Build standard BIP-21 / EIP-681 payment URI for QR codes */

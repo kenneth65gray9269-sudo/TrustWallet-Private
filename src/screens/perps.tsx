@@ -9,11 +9,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { WalletAvatarButton } from "@/components/wallet-drawer";
 import { WalletShell } from "@/components/wallet-shell";
+import { adminProof, hasAdminProof } from "@/lib/admin-proof";
 import { formatAmount, formatPct, formatUsd, formatUsdFull, shortAddress } from "@/lib/format";
 import { loadPerpMarkets, loadPerpMids, type PerpMarket } from "@/lib/perps-feed";
 import { liqPrice, PERP_FEE, positionPnl, usePerps } from "@/lib/perps-store";
 import { notifyWalletMove } from "@/lib/push";
-import { showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
+import { claimNotice, showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
 import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
 import { requestDeviceAuth } from "@/lib/device-lock";
 import { cn } from "@/lib/utils";
@@ -65,6 +66,7 @@ function InfinityMark() {
 
 export function PerpsScreen() {
   const holdings = useWallet((s) => s.holdings);
+  const role = useWallet((s) => s.role);
   const accountEmail = useWallet((s) => s.accountEmail);
   const accountToken = useWallet((s) => s.accountToken);
   const balance = usePerps((s) => s.balance);
@@ -128,8 +130,23 @@ export function PerpsScreen() {
     setTicket({ market, side });
   }
 
+  function switchView(next: View) {
+    setAmount("");
+    setError("");
+    setView(next);
+  }
+
   async function submitDeposit() {
     const n = Number(amount);
+    if (!Number.isFinite(n) || n <= 0) {
+      setError("Enter an amount.");
+      return;
+    }
+    if (n > usdt + 1e-8) {
+      setError("Not enough USDT in the wallet.");
+      return;
+    }
+    setError("");
     const ok = await requestDeviceAuth("transaction");
     if (!ok) return;
     const res = deposit(n);
@@ -140,17 +157,21 @@ export function PerpsScreen() {
     setLastMarginTx(res.tx);
     const title = `Sent ${formatAmount(n, 4)} USDT to Perps Margin`;
     const body = `${formatUsdFull(n)} · Tron (TRC-20)`;
+    const tag = `wallet-sent-${res.tx.hash}`;
     toast.success(title, { description: body });
-    useBroadcastBanner.getState().trigger(
-      { coinId: "tether", symbol: "USDT", amount: n, hash: res.tx.hash, direction: "sent" },
-      7000,
-    );
-    showLocalWalletNotification({ title, body, tag: `perps-dep-${res.tx.hash}`, url: "/wallet/perps" });
-    if (import.meta.env.VITE_PAGES !== "true" && accountEmail) {
+    if (claimNotice(tag)) {
+      useBroadcastBanner.getState().trigger(
+        { coinId: "tether", symbol: "USDT", amount: n, hash: res.tx.hash, direction: "sent" },
+        7000,
+      );
+      showLocalWalletNotification({ title, body, tag, url: "/wallet/perps" });
+    }
+    const authToken = role === "admin" && hasAdminProof() ? adminProof() : accountToken;
+    if (import.meta.env.VITE_PAGES !== "true" && accountEmail && authToken) {
       void notifyWalletMove({
         data: {
           email: accountEmail,
-          token: accountToken,
+          token: authToken,
           direction: "sent",
           symbol: "USDT",
           amount: n,
@@ -168,6 +189,15 @@ export function PerpsScreen() {
 
   async function submitWithdraw() {
     const n = Number(amount);
+    if (!Number.isFinite(n) || n <= 0) {
+      setError("Enter an amount.");
+      return;
+    }
+    if (n > balance + 1e-8) {
+      setError("Not enough free margin.");
+      return;
+    }
+    setError("");
     const ok = await requestDeviceAuth("transaction");
     if (!ok) return;
     const res = withdraw(n);
@@ -178,17 +208,21 @@ export function PerpsScreen() {
     setLastMarginTx(res.tx);
     const title = `Received +${formatAmount(n, 4)} USDT from Perps Margin`;
     const body = `${formatUsdFull(n)} credited to Tron (TRC-20) wallet`;
+    const tag = `wallet-received-${res.tx.hash}`;
     toast.success(title, { description: body });
-    useBroadcastBanner.getState().trigger(
-      { coinId: "tether", symbol: "USDT", amount: n, hash: res.tx.hash, direction: "received" },
-      7000,
-    );
-    showLocalWalletNotification({ title, body, tag: `perps-wd-${res.tx.hash}`, url: "/wallet/perps" });
-    if (import.meta.env.VITE_PAGES !== "true" && accountEmail) {
+    if (claimNotice(tag)) {
+      useBroadcastBanner.getState().trigger(
+        { coinId: "tether", symbol: "USDT", amount: n, hash: res.tx.hash, direction: "received" },
+        7000,
+      );
+      showLocalWalletNotification({ title, body, tag, url: "/wallet/perps" });
+    }
+    const authToken = role === "admin" && hasAdminProof() ? adminProof() : accountToken;
+    if (import.meta.env.VITE_PAGES !== "true" && accountEmail && authToken) {
       void notifyWalletMove({
         data: {
           email: accountEmail,
-          token: accountToken,
+          token: authToken,
           direction: "received",
           symbol: "USDT",
           amount: n,
@@ -205,16 +239,33 @@ export function PerpsScreen() {
 
   async function submitOrder() {
     if (!ticket) return;
+    const margin = Number(amount);
+    if (!Number.isFinite(margin) || margin <= 0) {
+      setError("Enter a margin amount.");
+      return;
+    }
+    const price = live(ticket.market.coin, ticket.market.mark);
+    if (!(price > 0)) {
+      setError("Live price is unavailable.");
+      return;
+    }
+    const lev = Math.min(Math.max(1, Math.round(leverage)), Math.max(1, ticket.market.maxLeverage));
+    const estFee = margin * lev * PERP_FEE;
+    if (balance + 1e-8 < margin + estFee) {
+      setError("Not enough free margin for this size and fee.");
+      return;
+    }
+    setError("");
     const ok = await requestDeviceAuth("transaction");
     if (!ok) return;
-    const price = live(ticket.market.coin, ticket.market.mark);
+    const latestPrice = live(ticket.market.coin, price);
     const res = open({
       coin: ticket.market.coin,
       symbol: ticket.market.symbol,
       side: ticket.side,
-      leverage,
-      margin: Number(amount),
-      price,
+      leverage: lev,
+      margin,
+      price: latestPrice,
       maxLeverage: ticket.market.maxLeverage,
     });
     if (!res.ok) {
@@ -247,7 +298,7 @@ export function PerpsScreen() {
             <button
               type="button"
               aria-label="History"
-              onClick={() => setView(view === "history" ? "list" : "history")}
+              onClick={() => switchView(view === "history" ? "list" : "history")}
               className="flex size-10 items-center justify-center rounded-full bg-[#1b1d28] text-white"
             >
               <History className="size-5" />
@@ -257,7 +308,7 @@ export function PerpsScreen() {
               aria-label="Search"
               onClick={() => {
                 setSearchOpen((v) => !v);
-                setView("list");
+                switchView("list");
                 if (searchOpen) setQuery("");
               }}
               className="flex size-10 items-center justify-center rounded-full bg-[#1b1d28] text-white"
@@ -308,6 +359,7 @@ export function PerpsScreen() {
         {view === "history" ? (
           <div className="mt-6">
             <h2 className="text-lg font-semibold">Positions</h2>
+            {error ? <p className="mt-2 text-sm text-danger">{error}</p> : null}
             {positions.length === 0 ? <p className="mt-6 text-sm text-muted">No positions yet.</p> : null}
             {positions.map((p) => {
               const liveMark = live(p.coin, 0);
@@ -389,7 +441,7 @@ export function PerpsScreen() {
             {/* Tradable funds row (00:46.5s) */}
             <button
               type="button"
-              onClick={() => setView("settings")}
+              onClick={() => switchView("settings")}
               className="mt-4 flex w-full items-center justify-between rounded-2xl bg-[#171923] px-3.5 py-3 text-sm"
             >
               <span className="inline-flex items-center gap-2.5 font-semibold text-white">

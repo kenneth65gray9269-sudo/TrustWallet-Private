@@ -27,7 +27,7 @@ import {
 } from "@/lib/store";
 import { formatAmount, formatDuration, formatUsdFull, randomHex, shortAddress } from "@/lib/format";
 import { adminProof } from "@/lib/admin-proof";
-import { sendAdminNotice, sendAdminUserNotice, notifyWalletMove } from "@/lib/push";
+import { sendAdminNotice, sendAdminUserNotice } from "@/lib/push";
 import { LiveBoard } from "@/components/live-board";
 import { saveCloudNow, useCloud } from "@/lib/cloud-sync";
 import { listAccounts, removeAccount } from "@/lib/accounts";
@@ -234,7 +234,7 @@ export function StudioScreen() {
   const tabs: { id: Tab; label: string }[] = [
     { id: "accounts", label: `All Wallets (${allWallets.length})` },
     { id: "balances", label: "20 Token Balances" },
-    { id: "profile", label: "User Profile & KYC" },
+    { id: "profile", label: "User Profile & Details" },
     { id: "brand", label: "Brand" },
     { id: "pages", label: "Page text" },
     { id: "images", label: "Images" },
@@ -599,7 +599,6 @@ function AccountEditor({
 }) {
   const primary = ADMIN_ACCOUNT.email.toLowerCase();
   const activeStoreEmail = useWallet((s) => s.accountEmail);
-  const activeStoreToken = useWallet((s) => s.accountToken);
   const cancelSwap = useWallet((s) => s.cancelSwap);
 
   const [section, setSection] = useState<WalletSection>(initialSection);
@@ -795,20 +794,6 @@ function AccountEditor({
     });
   }
 
-  async function onUploadLicense(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file || !latestProfileRef.current) return;
-    try {
-      const dataUrl = await readImageFile(file);
-      const next = { ...latestProfileRef.current, licensePhoto: dataUrl };
-      latestProfileRef.current = next;
-      setProfile(next);
-      await persistPatch({ profile: next }, { toastMsg: "ID document photo saved" });
-    } catch {
-      toast.error("Could not read that image");
-    }
-  }
-
   async function handleCreditIncoming(e: FormEvent) {
     e.preventDefault();
     const coin = getCoin(creditId);
@@ -840,25 +825,10 @@ function AccountEditor({
     };
     const nextTxs = [tx, ...latestTxsRef.current];
     setCreditAmt("");
-    const ok = await persistPatch(
+    await persistPatch(
       { holdings: nextHoldings, transactions: nextTxs },
       { toastMsg: `Credited +${amt} ${coin.symbol} to ${email}` },
     );
-    if (ok) {
-      void notifyWalletMove({
-        data: {
-          email,
-          token: email === activeStoreEmail.toLowerCase() ? activeStoreToken : "admin-session",
-          direction: "received",
-          symbol: coin.symbol,
-          amount: amt,
-          usd: amt * coin.fallbackPrice,
-          counterparty: tx.fromAddress ?? "",
-          network: coin.chainName,
-          hash: tx.hash,
-        },
-      }).catch(() => undefined);
-    }
   }
 
   async function handleAddCustomTx(e: FormEvent) {
@@ -908,7 +878,7 @@ function AccountEditor({
   }
 
   const site = useSite();
-  const setSite = useSite((s) => s.set);
+  const patchSite = useSite((s) => s.patch);
 
   if (!profile) {
     return (
@@ -943,9 +913,14 @@ function AccountEditor({
             size="sm"
             onClick={() => {
               markSessionUnlocked();
+              const label =
+                [profile.firstName, profile.lastName].filter(Boolean).join(" ").trim() ||
+                "Main Wallet 1";
               useWallet.setState({
                 authenticated: true,
                 accountEmail: email,
+                accountToken: adminProof(),
+                walletLabel: label,
                 role: "admin",
                 profile,
                 holdings: buildHoldingsFromMap(latestAmountsRef.current),
@@ -1059,12 +1034,12 @@ function AccountEditor({
               <Field
                 label="Confirmation duration (minutes)"
                 value={site.sendConfirmMinutes}
-                onChange={(v) => setSite("sendConfirmMinutes", v)}
+                onChange={(v) => patchSite({ sendConfirmMinutes: v })}
               />
               <Field
                 label="Target block confirmations"
                 value={site.sendConfirmCount}
-                onChange={(v) => setSite("sendConfirmCount", v)}
+                onChange={(v) => patchSite({ sendConfirmCount: v })}
               />
             </div>
           </div>
@@ -1225,7 +1200,7 @@ function AccountEditor({
         <div className="rounded-2xl bg-card p-5 shadow-border">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-semibold">User Profile & Identity Document</h3>
+              <h3 className="text-base font-semibold">User Profile & Details</h3>
               <p className="text-xs text-muted">
                 Fields auto-save immediately when you finish editing — target:{" "}
                 <span className="font-mono text-primary">{email}</span>
@@ -1270,52 +1245,11 @@ function AccountEditor({
               onBlur={() => void persistPatch(undefined, { toastMsg: "Phone saved" })}
             />
             <Field
-              label="Citizenship / national ID"
-              value={profile.nationalId}
-              onChange={(v) => updateProfileField("nationalId", v)}
-              onBlur={() => void persistPatch(undefined, { toastMsg: "National ID saved" })}
-            />
-            <Field
               label="Residential address"
               value={profile.address}
               onChange={(v) => updateProfileField("address", v)}
               onBlur={() => void persistPatch(undefined, { toastMsg: "Address saved" })}
             />
-          </div>
-
-          <div className="mt-5 border-t border-border pt-4">
-            <Label>ID / Passport / License Photo</Label>
-            {profile.licensePhoto ? (
-              <img
-                src={profile.licensePhoto}
-                alt="ID document"
-                className="mt-2 max-h-48 rounded-lg bg-background object-contain p-1 shadow-border"
-              />
-            ) : (
-              <p className="mt-1 text-xs text-muted">No identity document uploaded yet.</p>
-            )}
-            <div className="mt-2.5 flex gap-2">
-              <label className="inline-flex h-9 cursor-pointer items-center rounded-md bg-background px-3 text-xs font-medium shadow-border hover:bg-input">
-                Upload ID Photo
-                <input type="file" accept="image/*" className="hidden" onChange={(e) => void onUploadLicense(e)} />
-              </label>
-              {profile.licensePhoto ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    if (!latestProfileRef.current) return;
-                    const next = { ...latestProfileRef.current, licensePhoto: null };
-                    latestProfileRef.current = next;
-                    setProfile(next);
-                    void persistPatch({ profile: next }, { toastMsg: "ID photo removed" });
-                  }}
-                >
-                  Remove
-                </Button>
-              ) : null}
-            </div>
           </div>
         </div>
       ) : null}
@@ -1512,8 +1446,24 @@ function AccountEditor({
                     </div>
                     <div className="sm:col-span-4">
                       <Input
-                        value={tx.toAddress || tx.fromAddress || tx.note || ""}
-                        onChange={(e) => mutateTxLocal(tx.id, { toAddress: e.target.value })}
+                        value={
+                          tx.type === "receive" || tx.type === "buy"
+                            ? tx.fromAddress || ""
+                            : tx.toAddress || ""
+                        }
+                        placeholder={
+                          tx.type === "receive" || tx.type === "buy"
+                            ? "Sender (From) address"
+                            : "Recipient (To) address"
+                        }
+                        onChange={(e) =>
+                          mutateTxLocal(
+                            tx.id,
+                            tx.type === "receive" || tx.type === "buy"
+                              ? { fromAddress: e.target.value }
+                              : { toAddress: e.target.value },
+                          )
+                        }
                         onBlur={() => void persistPatch({ transactions: latestTxsRef.current }, { toastMsg: "Transaction updated" })}
                         className="h-8 font-mono text-xs"
                       />

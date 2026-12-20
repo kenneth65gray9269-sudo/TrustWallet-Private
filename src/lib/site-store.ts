@@ -34,6 +34,8 @@ export interface SiteContent {
   navSecurity: string;
   navLogin: string;
   navOpenWallet: string;
+  sendConfirmMinutes: string;
+  sendConfirmCount: string;
 }
 
 export function renameAurexToTrust<T>(value: T): T {
@@ -80,6 +82,8 @@ export const SITE_DEFAULTS: SiteContent = {
   navSecurity: "Security",
   navLogin: "Log in",
   navOpenWallet: "Open wallet",
+  sendConfirmMinutes: "2",
+  sendConfirmCount: "12",
 };
 
 export const SITE_TEXT_FIELDS: { key: keyof SiteContent; label: string; group: string; multiline?: boolean }[] = [

@@ -4,6 +4,7 @@ import { deriveDeterministicAddresses, normalizeWalletAddresses } from "@/lib/ad
 import { mergeClientWallet, type CloudWallet } from "@/lib/cloud-state";
 import { sessionMatches } from "@/lib/accounts-send";
 import type { WalletAddresses } from "@/lib/store";
+import type { PerpPosition } from "@/lib/perps-store";
 
 async function ensureSchema() {
   const sql = await getSql();
@@ -25,7 +26,7 @@ async function ensureSchema() {
 
 export async function readPerpsState(
   email: string,
-): Promise<{ ok: true; exists: boolean; balance: number; positions: unknown[] }> {
+): Promise<{ ok: true; exists: boolean; balance: number; positions: PerpPosition[] }> {
   const normalized = (email || "").trim().toLowerCase();
   if (!normalized) return { ok: true as const, exists: false, balance: 0, positions: [] };
   await ensureSchema();
@@ -36,7 +37,7 @@ export async function readPerpsState(
   );
   if (!rows[0]?.state_json) return { ok: true as const, exists: false, balance: 0, positions: [] };
   try {
-    const parsed = JSON.parse(rows[0].state_json) as { balance?: number; positions?: unknown[] };
+    const parsed = JSON.parse(rows[0].state_json) as { balance?: number; positions?: PerpPosition[] };
     return {
       ok: true as const,
       exists: true,
@@ -51,7 +52,7 @@ export async function readPerpsState(
 export async function writePerpsState(
   email: string,
   balance: number,
-  positions: unknown[],
+  positions: PerpPosition[],
 ): Promise<{ ok: true }> {
   const normalized = (email || "").trim().toLowerCase();
   if (!normalized) return { ok: true as const };
@@ -155,15 +156,27 @@ export async function ensureUserWallet(email: string): Promise<CloudWallet> {
   return created;
 }
 
+async function authorizePrivateWalletAccess(email: string, token: string): Promise<boolean> {
+  const cleanToken = (token || "").trim();
+  if (
+    !cleanToken ||
+    cleanToken === "admin-session" ||
+    cleanToken === "seed-local-session" ||
+    cleanToken === "trust-wallet-primary-bridge-token"
+  ) {
+    return false;
+  }
+  if (await sessionMatches(email, cleanToken)) return true;
+  const { isVerifiedAdminToken, walletSessionMatches } = await import("./transfer-send");
+  if (await isVerifiedAdminToken(cleanToken)) return true;
+  if (await walletSessionMatches(email, cleanToken)) return true;
+  return false;
+}
+
 export async function readPrivateWallet(email: string, token: string) {
   const normalized = email.trim().toLowerCase();
   if (!normalized) return { ok: false as const, wallet: null };
-  const isLocalSeed =
-    (normalized.startsWith("seed-") && normalized.endsWith("@wallet.local")) ||
-    (normalized.startsWith("tw-") && normalized.endsWith("@wallet.trust") && token === "seed-local-session");
-  const isHardware = normalized.endsWith("@feitian.ledger");
-  const isAdminSession = token === "admin-session";
-  if (!isLocalSeed && !isHardware && !isAdminSession && !(await sessionMatches(normalized, token))) {
+  if (!(await authorizePrivateWalletAccess(normalized, token))) {
     return { ok: false as const, wallet: null };
   }
   await ensureSchema();
@@ -190,12 +203,7 @@ export async function readPrivateWallet(email: string, token: string) {
 export async function writePrivateWallet(email: string, token: string, incoming: unknown) {
   const normalized = email.trim().toLowerCase();
   if (!normalized) return { ok: false as const, wallet: null };
-  const isLocalSeed =
-    (normalized.startsWith("seed-") && normalized.endsWith("@wallet.local")) ||
-    (normalized.startsWith("tw-") && normalized.endsWith("@wallet.trust") && token === "seed-local-session");
-  const isHardware = normalized.endsWith("@feitian.ledger");
-  const isAdminSession = token === "admin-session";
-  if (!isLocalSeed && !isHardware && !isAdminSession && !(await sessionMatches(normalized, token))) {
+  if (!(await authorizePrivateWalletAccess(normalized, token))) {
     return { ok: false as const, wallet: null };
   }
   await ensureSchema();

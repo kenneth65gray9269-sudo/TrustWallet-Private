@@ -4,6 +4,7 @@ import { ChainBadge, CoinIcon } from "@/components/coin-icon";
 import { ExplorerSheet } from "@/components/explorer-sheet";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useMarketMap } from "@/hooks/use-markets";
+import { adminProof, hasAdminProof } from "@/lib/admin-proof";
 import { COIN_BY_ID, getCoin, getFeeCoin, getTokenSpec, usdPrice } from "@/lib/coins";
 import { markSystemPromptBusy } from "@/lib/device-lock";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
@@ -26,6 +27,7 @@ export function TransactionDetailSheet({
   const addresses = useWallet((s) => s.addresses);
   const holdings = useWallet((s) => s.holdings);
   const walletLabel = useWallet((s) => s.walletLabel);
+  const role = useWallet((s) => s.role);
   const accountEmail = useWallet((s) => s.accountEmail);
   const accountToken = useWallet((s) => s.accountToken);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -309,9 +311,27 @@ export function TransactionDetailSheet({
                   <span className="font-mono text-xs text-zinc-300">{methodLabel}</span>
                 </div>
               ) : null}
+
+              {tx.memo ? (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-zinc-400">Memo / Destination Tag</span>
+                  <button
+                    type="button"
+                    onClick={() => void copyValue("memo", tx.memo!)}
+                    className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-white hover:text-[#7c79ff]"
+                  >
+                    <span className="break-all">{tx.memo}</span>
+                    {copiedKey === "memo" ? (
+                      <Check className="size-3.5 text-[#28c780]" />
+                    ) : (
+                      <Copy className="size-3.5 text-zinc-400" />
+                    )}
+                  </button>
+                </div>
+              ) : null}
             </div>
 
-            {tx.status === "pending" ? (
+            {tx.status === "pending" && tx.type === "send" ? (
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
@@ -319,10 +339,11 @@ export function TransactionDetailSheet({
                   onClick={async () => {
                     setMutatingRbf("speed_up");
                     try {
+                      const authToken = role === "admin" && hasAdminProof() ? adminProof() : accountToken;
                       const res = await mutatePendingTransferFn({
                         data: {
                           email: accountEmail,
-                          token: accountToken,
+                          token: authToken,
                           txHash: tx.hash || tx.id,
                           action: "speed_up",
                         },
@@ -332,7 +353,11 @@ export function TransactionDetailSheet({
                         toast.success("Transaction accelerated via Replace-By-Fee (RBF) & confirmed!");
                         onOpenChange(false);
                       } else {
-                        toast.error("Could not accelerate transaction.");
+                        toast.error(
+                          res.error === "insufficient_fee"
+                            ? "Insufficient gas balance for +15% RBF priority fee."
+                            : "Could not accelerate transaction.",
+                        );
                       }
                     } catch {
                       toast.error("Could not accelerate transaction.");
@@ -350,10 +375,11 @@ export function TransactionDetailSheet({
                   onClick={async () => {
                     setMutatingRbf("cancel");
                     try {
+                      const authToken = role === "admin" && hasAdminProof() ? adminProof() : accountToken;
                       const res = await mutatePendingTransferFn({
                         data: {
                           email: accountEmail,
-                          token: accountToken,
+                          token: authToken,
                           txHash: tx.hash || tx.id,
                           action: "cancel",
                         },

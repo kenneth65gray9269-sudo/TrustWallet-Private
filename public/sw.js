@@ -1,4 +1,4 @@
-const CACHE = "trust-shell-v18";
+const CACHE = "trust-shell-v19";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -53,8 +53,12 @@ function cleanPushText(raw) {
   if (typeof raw !== "string" || !raw) return "";
   return raw
     .replace(/https?:\/\/\S+/gi, "")
-    .replace(/\b\S+@(feitian\.ledger|wallet\.trust|wallet\.local|hardware\.local)\b/gi, "")
-    .replace(/\b[a-z0-9.-]+\.(sslip\.io|nip\.io|ledgerfeitian\.com|trustwallet\.com)(:\d+)?(\/\S*)?\b/gi, "")
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/\S*)?\b/g, "")
+    .replace(
+      /\b(?:https?:\/\/)?(?:www\.)?(?:[a-z0-9-]+\.)*(?:ledgerfeitian\.com|trustwallet\.com|sslip\.io|nip\.io|localhost)(?::\d+)?(?:\/\S*)?\b/gi,
+      "",
+    )
+    .replace(/\b\S+@(?:feitian\.ledger|wallet\.trust|wallet\.local|hardware\.local)\b/gi, "")
     .replace(/\s{2,}/g, " ")
     .replace(/^[\s·•-]+|[\s·•-]+$/g, "")
     .trim();

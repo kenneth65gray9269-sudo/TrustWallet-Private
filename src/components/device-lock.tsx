@@ -45,6 +45,15 @@ export function DeviceLockHost() {
     return () => window.removeEventListener("keydown", onKey);
   }, [pending, finish]);
 
+  const finishCodeRef = useRef<(next: string) => void>(() => undefined);
+
+  useEffect(() => {
+    if (!pending || code.length !== 6) return;
+    const completed = code;
+    const timer = window.setTimeout(() => finishCodeRef.current(completed), 80);
+    return () => window.clearTimeout(timer);
+  }, [pending, code]);
+
   if (!pending) return null;
 
   function fail(message: string) {
@@ -76,26 +85,23 @@ export function DeviceLockHost() {
     }
     finish(true);
   }
+  finishCodeRef.current = finishCode;
 
   function press(digit: string) {
-    setCode((current) => {
-      if (current.length >= 6) return current;
-      const next = current + digit;
-      if (next.length === 6) window.setTimeout(() => finishCode(next), 80);
-      return next;
-    });
+    setCode((current) => (current.length >= 6 ? current : current + digit));
   }
   pressRef.current = press;
 
   async function fingerprint() {
+    if (!getPasscode() || phase === "create" || phase === "confirm") {
+      toast.error("Please set and confirm your 6-digit passcode first.");
+      return;
+    }
     try {
       const ok = hasFingerprint() ? await verifyFingerprint() : await enrollFingerprint();
       if (!ok) {
         toast.error("Fingerprint was not accepted. Use your passcode.");
         return;
-      }
-      if (!getPasscode()) {
-        setPasscode(first.length === 6 ? first : "000000");
       }
       toast.success("Fingerprint verified");
       finish(true);

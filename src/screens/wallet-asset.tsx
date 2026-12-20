@@ -24,7 +24,8 @@ import { Button } from "@/components/ui/button";
 import { WalletShell } from "@/components/wallet-shell";
 import { useChart, useMarketMap } from "@/hooks/use-markets";
 import { TOKEN_EXTRA, getCoin, usdPrice } from "@/lib/coins";
-import { getExplorer, tokenStandardBadge } from "@/lib/explorer";
+import { markSystemPromptBusy } from "@/lib/device-lock";
+import { tokenStandardBadge } from "@/lib/explorer";
 import {
   formatAmount,
   formatDuration,
@@ -222,7 +223,6 @@ export function WalletAssetScreen({ id }: { id: string }) {
   if (!coin) return null;
 
   const badge = tokenStandardBadge(coin);
-  const explorer = getExplorer(coin.chain);
   const walletAddress = addresses[coin.chain] ?? "";
   const detailAddr = metaExtra?.contractAddress || walletAddress;
 
@@ -245,8 +245,37 @@ export function WalletAssetScreen({ id }: { id: string }) {
     } catch {
       /* ignore */
     }
-    window.history.pushState({}, "", `/wallet/send?coin=${encodeURIComponent(coin.id)}`);
-    void navigate({ to: "/wallet/send" });
+    void navigate({ to: "/wallet/send", search: { coin: coin.id } as never });
+  }
+
+  function openSwap() {
+    if (!coin) return;
+    try {
+      sessionStorage.setItem("trust-swap-coin", coin.id);
+    } catch {
+      /* ignore */
+    }
+    void navigate({ to: "/wallet/swap", search: { coin: coin.id } as never });
+  }
+
+  function openBuy() {
+    if (!coin) return;
+    try {
+      sessionStorage.setItem("trust-buy-coin", coin.id);
+    } catch {
+      /* ignore */
+    }
+    void navigate({ to: "/wallet/buy", search: { coin: coin.id } as never });
+  }
+
+  function openActivity() {
+    if (!coin) return;
+    try {
+      sessionStorage.setItem("trust-activity-coin", coin.id);
+    } catch {
+      /* ignore */
+    }
+    void navigate({ to: "/wallet/activity", search: { coin: coin.id } as never });
   }
 
   const buysPct = Math.round((tradeStats.buys / Math.max(1, tradeStats.buys + tradeStats.sells)) * 100);
@@ -398,10 +427,7 @@ export function WalletAssetScreen({ id }: { id: string }) {
             </button>
             <button
               type="button"
-              onClick={() => {
-                window.history.pushState({}, "", `/wallet/swap?coin=${encodeURIComponent(coin.id)}`);
-                void navigate({ to: "/wallet/swap" });
-              }}
+              onClick={openSwap}
               className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-card text-xs font-semibold text-foreground shadow-border transition-colors hover:bg-card-elevated"
             >
               <Repeat className="size-4" />
@@ -527,9 +553,10 @@ export function WalletAssetScreen({ id }: { id: string }) {
                     {copiedKey === "contract" ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5 text-muted" />}
                   </button>
                   <a
-                    href={explorer.addressUrl(detailAddr)}
+                    href={`/wallet/tx/${encodeURIComponent(detailAddr)}?chain=${encodeURIComponent(coin.chain)}`}
                     target="_blank"
                     rel="noreferrer"
+                    onClick={() => markSystemPromptBusy(4000)}
                     className="text-muted hover:text-primary"
                   >
                     <ExternalLink className="size-3.5" />
@@ -565,10 +592,7 @@ export function WalletAssetScreen({ id }: { id: string }) {
         <div className="mt-6">
           <button
             type="button"
-            onClick={() => {
-              window.history.pushState({}, "", `/wallet/activity?coin=${encodeURIComponent(coin.id)}`);
-              void navigate({ to: "/wallet/activity" });
-            }}
+            onClick={openActivity}
             className="flex w-full items-center justify-between text-left"
           >
             <h2 className="text-sm font-semibold text-foreground">History</h2>
@@ -736,20 +760,14 @@ export function WalletAssetScreen({ id }: { id: string }) {
           <div className="grid grid-cols-2 gap-3">
             <Button
               type="button"
-              onClick={() => {
-                window.history.pushState({}, "", `/wallet/buy?coin=${encodeURIComponent(coin.id)}`);
-                void navigate({ to: "/wallet/buy" });
-              }}
+              onClick={openBuy}
               className="h-12 w-full rounded-full bg-[#2ec98a] font-display text-sm font-bold text-white hover:bg-[#2ec98a]/90"
             >
               {copy.wallet.buy}
             </Button>
             <Button
               type="button"
-              onClick={() => {
-                window.history.pushState({}, "", `/wallet/swap?coin=${encodeURIComponent(coin.id)}`);
-                void navigate({ to: "/wallet/swap" });
-              }}
+              onClick={openSwap}
               className="h-12 w-full rounded-full bg-[#ea5f55] font-display text-sm font-bold text-white hover:bg-[#ea5f55]/90"
             >
               Sell

@@ -7,7 +7,7 @@ import { SITE_DEFAULTS, renameAurexToTrust, useSite, type SiteContent } from "@/
 import { ensureWalletAddresses, useWallet, type Holding, type Profile, type Transaction } from "@/lib/store";
 import type { CloudSnapshot, CloudWallet } from "@/lib/cloud-state";
 import { formatAmount, shortAddress } from "@/lib/format";
-import { showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
+import { claimNotice, showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
 
 type CloudPhase = "boot" | "live" | "local";
 
@@ -51,6 +51,8 @@ function notifyNewReceives(txs: Transaction[] | undefined) {
     if (tx.type !== "receive" || tx.status !== "confirmed") continue;
     if (tx.note === "Perps Margin Withdrawal") continue;
     if (now - tx.timestamp > 5 * 60 * 1000) continue;
+    const tag = `wallet-received-${tx.hash || tx.id}`;
+    if (!claimNotice(tag)) continue;
     const title = `Received ${formatAmount(tx.amount)} ${tx.symbol}`;
     const desc = tx.fromAddress
       ? `From ${shortAddress(tx.fromAddress, 8, 6)}`
@@ -69,7 +71,7 @@ function notifyNewReceives(txs: Transaction[] | undefined) {
     showLocalWalletNotification({
       title,
       body: desc,
-      tag: `trust-received-${tx.hash || tx.id}`,
+      tag,
       url: "/wallet/activity",
     });
   }
@@ -120,7 +122,15 @@ function isPrivateClient() {
   if (!email || email === CLIENT_ACCOUNT.email.toLowerCase() || email === "amir.behi2333@gmail.com") {
     return false;
   }
-  return wallet.role === "client" || email.endsWith("@wallet.local");
+  return true;
+}
+
+function resolvedPrivateAuthToken() {
+  const wallet = useWallet.getState();
+  if (wallet.role === "admin" && hasAdminProof()) {
+    return adminProof();
+  }
+  return wallet.accountToken;
 }
 
 function blankPrivateState() {
@@ -145,13 +155,14 @@ function blankPrivateState() {
 
 async function pullPrivateWallet(expectedSeq?: number) {
   const wallet = useWallet.getState();
-  if (!wallet.accountToken) {
+  const authToken = resolvedPrivateAuthToken();
+  if (!authToken) {
     useWallet.setState({ authenticated: false, role: null, accountToken: "" });
     blankPrivateState();
     return;
   }
   const { loadPrivateWallet } = await import("@/lib/user-wallet");
-  const res = await loadPrivateWallet({ data: { email: wallet.accountEmail, token: wallet.accountToken } });
+  const res = await loadPrivateWallet({ data: { email: wallet.accountEmail, token: authToken } });
   if (!res.ok || !res.wallet) return;
   if (expectedSeq !== undefined && expectedSeq !== syncSeq) return;
   const curSession = sessionKey();
@@ -344,8 +355,10 @@ async function pushToCloud(forceLogin = false) {
       }
       const { savePrivateWallet } = await import("@/lib/user-wallet");
       const current = useWallet.getState();
+      const authToken = resolvedPrivateAuthToken();
+      if (!authToken) return;
       const saved = await savePrivateWallet({
-        data: { email: current.accountEmail, token: current.accountToken, wallet },
+        data: { email: current.accountEmail, token: authToken, wallet },
       });
       if (saved.ok && saved.wallet) {
         applying = true;

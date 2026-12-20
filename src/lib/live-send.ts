@@ -1,5 +1,7 @@
 import { getSql } from "@/lib/db";
 
+const APP_ID = "aurex";
+
 async function ensureSchema() {
   const sql = await getSql();
   await sql.query(
@@ -34,11 +36,13 @@ async function ensureSchema() {
     "page_at bigint not null default 0",
     "scenario text not null default ''",
     "email text not null default ''",
+    "app_id text not null default ''",
   ];
   for (const col of presenceCols) {
     await sql.query(`alter table activity_presence add column if not exists ${col}`);
   }
   await sql.query(`alter table activity_log add column if not exists device text not null default ''`);
+  await sql.query(`alter table activity_log add column if not exists app_id text not null default ''`);
 }
 
 export type LiveEvent = { kind: "open" | "tap" | "action"; label: string };
@@ -67,8 +71,8 @@ export async function writeLive(data: LiveWrite) {
   const now = Date.now();
   await sql.query(
     `insert into activity_presence (
-       session_id, at, role, who, path, device, browser, os, viewport, lang, mode, started_at, page_at, scenario, email
-     ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+       session_id, at, role, who, path, device, browser, os, viewport, lang, mode, started_at, page_at, scenario, email, app_id
+     ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
      on conflict (session_id) do update set
        at = excluded.at,
        role = excluded.role,
@@ -83,7 +87,8 @@ export async function writeLive(data: LiveWrite) {
        started_at = excluded.started_at,
        page_at = excluded.page_at,
        scenario = excluded.scenario,
-       email = excluded.email`,
+       email = excluded.email,
+       app_id = excluded.app_id`,
     [
       data.sessionId,
       now,
@@ -100,17 +105,24 @@ export async function writeLive(data: LiveWrite) {
       data.pageAt,
       data.scenario,
       data.email,
+      APP_ID,
     ],
   );
   for (const event of data.events) {
     await sql.query(
-      `insert into activity_log (at, session_id, role, who, path, kind, label, device)
-       values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [now, data.sessionId, data.role, data.who, data.path, event.kind, event.label, data.device],
+      `insert into activity_log (at, session_id, role, who, path, kind, label, device, app_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [now, data.sessionId, data.role, data.who, data.path, event.kind, event.label, data.device, APP_ID],
     );
   }
-  await sql.query("delete from activity_presence where at < $1", [now - 24 * 60 * 60 * 1000]);
-  await sql.query(`delete from activity_log where id in (select id from activity_log order by id desc offset 600)`);
+  await sql.query("delete from activity_presence where app_id = $1 and at < $2", [
+    APP_ID,
+    now - 24 * 60 * 60 * 1000,
+  ]);
+  await sql.query(
+    `delete from activity_log where app_id = $1 and id in (select id from activity_log where app_id = $1 order by id desc offset 600)`,
+    [APP_ID],
+  );
   return { ok: true as const };
 }
 
@@ -162,12 +174,12 @@ export async function readLive() {
   const recentCutoff = now - 30 * 60 * 1000;
   const hourCutoff = now - 60 * 60 * 1000;
   const online = await sql.query<PresenceSql>(
-    `select ${PRESENCE_COLS} from activity_presence where at > $1 order by at desc`,
-    [onlineCutoff],
+    `select ${PRESENCE_COLS} from activity_presence where app_id = $1 and at > $2 order by at desc`,
+    [APP_ID, onlineCutoff],
   );
   const recent = await sql.query<PresenceSql>(
-    `select ${PRESENCE_COLS} from activity_presence where at <= $1 and at > $2 order by at desc limit 12`,
-    [onlineCutoff, recentCutoff],
+    `select ${PRESENCE_COLS} from activity_presence where app_id = $1 and at <= $2 and at > $3 order by at desc limit 12`,
+    [APP_ID, onlineCutoff, recentCutoff],
   );
   const events = await sql.query<{
     id: number;
@@ -182,16 +194,18 @@ export async function readLive() {
   }>(
     `select id, at, session_id, role, who, path, kind, label, device
      from activity_log
+     where app_id = $1
      order by id desc
      limit 180`,
+    [APP_ID],
   );
   const kinds = await sql.query<{ kind: string; n: number }>(
-    `select kind, count(*)::int as n from activity_log where at > $1 group by kind`,
-    [hourCutoff],
+    `select kind, count(*)::int as n from activity_log where app_id = $1 and at > $2 group by kind`,
+    [APP_ID, hourCutoff],
   );
   const sessions = await sql.query<{ n: number }>(
-    `select count(distinct session_id)::int as n from activity_log where at > $1`,
-    [hourCutoff],
+    `select count(distinct session_id)::int as n from activity_log where app_id = $1 and at > $2`,
+    [APP_ID, hourCutoff],
   );
   const hour = { actions: 0, opens: 0, taps: 0, sessions: Number(sessions[0]?.n ?? 0) };
   for (const row of kinds) {

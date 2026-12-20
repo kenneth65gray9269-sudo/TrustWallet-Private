@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useMarketMap } from "@/hooks/use-markets";
 import { loadOwnedWallets } from "@/lib/accounts";
-import { hasAdminProof } from "@/lib/admin-proof";
+import { adminProof, hasAdminProof } from "@/lib/admin-proof";
 import { usdPrice } from "@/lib/coins";
 import { formatUsdFull } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -288,6 +288,7 @@ export function WalletDrawerHost() {
                           return;
                         }
                         setSwitchingEmail(w.email);
+                        const preserveAdmin = role === "admin" && hasAdminProof();
                         if (!w.phrase.trim() || w.email.toLowerCase() === "akbarmousavi1356@gmail.com") {
                           void (async () => {
                             try {
@@ -295,10 +296,19 @@ export function WalletDrawerHost() {
                                 await import("@/lib/cloud-sync");
                               prepareWalletSwitch();
                               setHoldPush(true);
+                              const validToken =
+                                w.token &&
+                                w.token.length >= 20 &&
+                                w.token !== "trust-wallet-primary-bridge-token"
+                                  ? w.token
+                                  : preserveAdmin
+                                    ? adminProof()
+                                    : "";
                               useWallet.setState({
                                 authenticated: true,
+                                role: preserveAdmin ? "admin" : "client",
                                 accountEmail: "akbarmousavi1356@gmail.com",
-                                accountToken: w.token || "trust-wallet-primary-bridge-token",
+                                accountToken: validToken,
                                 walletLabel: w.label || "Main Wallet 1",
                                 seedPhrase: "",
                               });
@@ -314,7 +324,7 @@ export function WalletDrawerHost() {
                           })();
                           return;
                         }
-                        void connectSeedWallet(w.phrase).finally(() => {
+                        void connectSeedWallet(w.phrase, { preserveAdmin }).finally(() => {
                           setSwitchingEmail("");
                           setOpen(false);
                         });

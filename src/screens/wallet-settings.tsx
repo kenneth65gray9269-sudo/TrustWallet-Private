@@ -23,10 +23,10 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { PwaInstall } from "@/components/pwa-install";
 import { WalletShell } from "@/components/wallet-shell";
 import { hasAdminProof } from "@/lib/admin-proof";
-import { WALLET_CODES, demoSeedPhrase, deriveWalletKeyMaterial } from "@/lib/addresses";
+import { WALLET_CODES, deriveWalletKeyMaterial } from "@/lib/addresses";
 import { t } from "@/lib/i18n";
 import { verifyMnemonicChecksum } from "@/lib/mnemonic";
-import { getPushPublicKey, removePushSubscription, runDueAlerts, savePushSubscription } from "@/lib/push";
+import { getPushPublicKey, removePushSubscription, savePushSubscription } from "@/lib/push";
 import { requestDeviceAuth } from "@/lib/device-lock";
 import { useWallet } from "@/lib/store";
 
@@ -91,9 +91,8 @@ function AlertToggle() {
       await savePushSubscription({
         data: { endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth }, email },
       });
-      await runDueAlerts({ data: { force: true } });
       setOn(true);
-      toast.success("Alerts are on. A price alert and a wallet alert were sent.");
+      toast.success("Alerts are on.");
     } catch {
       toast.error("Could not turn alerts on.");
     } finally {
@@ -123,7 +122,7 @@ function AlertToggle() {
     <section className="mt-10">
       <h2 className="text-sm font-medium text-muted">Alerts</h2>
       <p className="mt-2 text-xs text-muted">
-        Prices every 4 hours. Wallet value every 2 hours. A notification with the amount is sent when you send or receive. On iPhone, install the app first, then allow notifications.
+        Market price updates every 4 hours and instant alerts whenever you send or receive crypto. On iPhone, install the app first, then allow notifications.
       </p>
       <Button
         type="button"
@@ -152,8 +151,8 @@ export function WalletSettingsScreen() {
   const [revealedChain, setRevealedChain] = useState<string>("");
   const [copiedKeyId, setCopiedKeyId] = useState<string>("");
   const [unlocked, setUnlocked] = useState(false);
-  const activeWords = seedPhrase ? seedPhrase.trim().split(/\s+/).filter(Boolean) : demoSeedPhrase();
-  const checksumOk = verifyMnemonicChecksum(activeWords);
+  const activeWords = seedPhrase.trim() ? seedPhrase.trim().split(/\s+/).filter(Boolean) : [];
+  const checksumOk = activeWords.length > 0 && verifyMnemonicChecksum(activeWords);
   const words = unlocked ? activeWords : [];
   const keyMaterial = useMemo(
     () => deriveWalletKeyMaterial(seedPhrase.trim() || accountEmail || "TRUST-WALLET-PRIMARY-AUREX-V1", addresses),
@@ -318,22 +317,33 @@ export function WalletSettingsScreen() {
             <DialogTitle>Secret phrase</DialogTitle>
             <DialogDescription className="mt-2 text-warning">{copy.wallet.phraseWarn}</DialogDescription>
             {unlocked ? (
-              <div data-private className="mt-4 space-y-3">
-                <div className="flex items-center justify-between rounded-lg bg-card px-3 py-2 text-xs">
-                  <span className="text-muted">BIP-39 Checksum</span>
-                  <span className="inline-flex items-center gap-1 font-mono font-semibold text-success">
-                    <ShieldCheck className="size-3.5" />
-                    {checksumOk ? "SHA-256 Verified" : "Deterministic Seed"}
-                  </span>
+              words.length > 0 ? (
+                <div data-private className="mt-4 space-y-3">
+                  <div className="flex items-center justify-between rounded-lg bg-card px-3 py-2 text-xs">
+                    <span className="text-muted">BIP-39 Checksum</span>
+                    <span className="inline-flex items-center gap-1 font-mono font-semibold text-success">
+                      <ShieldCheck className="size-3.5" />
+                      {checksumOk ? "SHA-256 Verified" : "Deterministic Seed"}
+                    </span>
+                  </div>
+                  <ol className="grid grid-cols-2 gap-2">
+                    {words.map((w, i) => (
+                      <li key={`${i}-${w}`} className="rounded-md bg-background px-3 py-2 font-mono text-sm shadow-border">
+                        <span className="text-muted">{i + 1}.</span> {w}
+                      </li>
+                    ))}
+                  </ol>
                 </div>
-                <ol className="grid grid-cols-2 gap-2">
-                  {words.map((w, i) => (
-                    <li key={`${i}-${w}`} className="rounded-md bg-background px-3 py-2 font-mono text-sm shadow-border">
-                      <span className="text-muted">{i + 1}.</span> {w}
-                    </li>
-                  ))}
-                </ol>
-              </div>
+              ) : (
+                <div className="mt-4 rounded-xl bg-card p-4 text-xs leading-relaxed text-muted shadow-border">
+                  <p className="font-semibold text-foreground">
+                    Managed / Primary Vault (No local recovery phrase stored on this device)
+                  </p>
+                  <p className="mt-1.5">
+                    This wallet is managed without a local BIP-39 phrase on this device. You can still inspect deterministic HD public addresses and derived keys below.
+                  </p>
+                </div>
+              )
             ) : null}
           </DialogContent>
         </Dialog>

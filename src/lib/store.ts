@@ -29,7 +29,7 @@ import {
   swapFeeRate,
   type FeeMode,
 } from "@/lib/coins";
-import { hasAdminProof, grantAdminProof, clearAdminProof } from "@/lib/admin-proof";
+import { adminProof, hasAdminProof, grantAdminProof, clearAdminProof } from "@/lib/admin-proof";
 import { clearSavedLogin, clearSessionUnlock, useDeviceAuth } from "@/lib/device-lock";
 
 export type TxType = "send" | "receive" | "swap" | "buy";
@@ -154,7 +154,10 @@ interface WalletState {
     email: string,
     password: string,
   ) => Promise<{ ok: true } | { ok: false; error: LoginError }>;
-  connectSeedWallet: (phrase: string) => Promise<{ ok: true; label: string } | { ok: false; error: string }>;
+  connectSeedWallet: (
+    phrase: string,
+    opts?: { preserveAdmin?: boolean },
+  ) => Promise<{ ok: true; label: string } | { ok: false; error: string }>;
   logout: () => void;
   toggleHideBalances: () => void;
   setProfile: (profile: Profile) => void;
@@ -182,6 +185,7 @@ interface WalletState {
     fromAmount: number;
     toAmount: number;
     usdValue: number;
+    prices?: Record<string, number>;
   }) => { ok: true; tx: Transaction } | { ok: false; error: string };
   settleDueSwaps: () => void;
   cancelSwap: (id: string) => { ok: true } | { ok: false; error: "forbidden" | "missing" | "already" | "spent" };
@@ -238,7 +242,7 @@ export const useWallet = create<WalletState>()(
       role: null,
       scenario: null,
       accountEmail: "akbarmousavi1356@gmail.com",
-      accountToken: "trust-wallet-primary-bridge-token",
+      accountToken: "",
       walletLabel: "Main Wallet 1",
       seedPhrase: "",
       hideBalances: false,
@@ -276,10 +280,11 @@ export const useWallet = create<WalletState>()(
 
         return { ok: false, error: "invalid" };
       },
-      connectSeedWallet: async (phrase) => {
+      connectSeedWallet: async (phrase, opts) => {
         const parsed = validateMnemonic(phrase);
         if (!parsed.ok) return { ok: false, error: parsed.error };
-        clearAdminProof();
+        const keepAdmin = Boolean(opts?.preserveAdmin && hasAdminProof());
+        if (!keepAdmin) clearAdminProof();
         if (import.meta.env.VITE_PAGES === "true") {
           const id = deriveWalletIdFromMnemonic(parsed.normalized);
           const existing = getSavedWallets().find((w) => w.email === id);
@@ -287,9 +292,9 @@ export const useWallet = create<WalletState>()(
           const addresses = ensureWalletAddresses(deriveAddressesFromMnemonic(parsed.normalized));
           set({
             authenticated: true,
-            role: "client",
+            role: keepAdmin ? "admin" : "client",
             accountEmail: id,
-            accountToken: "static-pages-seed-token",
+            accountToken: keepAdmin ? adminProof() : "static-pages-seed-token",
             walletLabel: label,
             seedPhrase: parsed.normalized,
             scenario: null,
@@ -316,7 +321,7 @@ export const useWallet = create<WalletState>()(
         setHoldPush(true);
         set({
           authenticated: true,
-          role: "client",
+          role: keepAdmin ? "admin" : "client",
           accountEmail: res.email,
           accountToken: res.token,
           walletLabel: resolvedLabel,
@@ -346,6 +351,19 @@ export const useWallet = create<WalletState>()(
           sessionStorage.setItem("trust-email-login", "1");
         } catch {
           /* ignore */
+        }
+        if (typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window) {
+          void navigator.serviceWorker
+            .getRegistration()
+            .then(async (reg) => {
+              const sub = await reg?.pushManager?.getSubscription();
+              if (sub) {
+                const { removePushSubscription } = await import("@/lib/push");
+                await removePushSubscription({ data: { endpoint: sub.endpoint } }).catch(() => undefined);
+                await sub.unsubscribe().catch(() => undefined);
+              }
+            })
+            .catch(() => undefined);
         }
         if (useDeviceAuth.getState().pending) useDeviceAuth.getState().finish(false);
         void import("@/lib/perps-store").then((m) => m.usePerps.getState().reset()).catch(() => undefined);
@@ -401,7 +419,7 @@ export const useWallet = create<WalletState>()(
           timestamp: partial.timestamp ?? Date.now(),
           status: partial.status ?? "confirmed",
         };
-        set((s) => ({ transactions: [tx, ...s.transactions].slice(0, 200) }));
+        set((s) => ({ transactions: [tx, ...s.transactions].slice(0, 1000) }));
         return tx;
       },
       simulateIncoming: (coinId, amount) => {
@@ -489,41 +507,62 @@ export const useWallet = create<WalletState>()(
         }
         return { ok: true, tx, rentalTx };
       },
-      swap: ({ fromId, toId, fromAmount, toAmount, usdValue }) => {
+      swap: ({ fromId, toId, fromAmount, toAmount, usdValue, prices }) => {
         const from = getCoin(fromId);
         const to = getCoin(toId);
         if (!from || !to) return { ok: false, error: "unknown_asset" };
         if (fromId === toId) return { ok: false, error: "same_asset" };
+        if (!Number.isFinite(fromAmount) || fromAmount <= 0 || !Number.isFinite(toAmount) || toAmount <= 0) {
+          return { ok: false, error: "amount" };
+        }
         const feeRate = swapFeeRate(fromId, toId);
         const fee = fromAmount * feeRate;
         const holding = get().holdings.find((h) => h.id === fromId);
-        if (!holding || holding.amount + 1e-12 < fromAmount) return { ok: false, error: "insufficient" };
-        const gasPlan = planSmartSend(get().holdings, fromId, fromAmount, { feeMode: "auto" });
-        get().debit(fromId, fromAmount);
-        if (gasPlan.ok && gasPlan.nativeGasDebit > 0 && gasPlan.feeCoin.id !== fromId) {
+        if (!holding || !hasEnoughCoin(holding.amount, fromAmount, from.decimals)) {
+          return { ok: false, error: "insufficient" };
+        }
+        const gasPlan = planSmartSend(get().holdings, fromId, fromAmount, { feeMode: "auto", prices });
+        if (!gasPlan.ok) {
+          return { ok: false, error: gasPlan.error };
+        }
+        const totalFromDebit = gasPlan.sameCoinFee ? gasPlan.totalTokenDebit : fromAmount;
+        if (gasPlan.nativeGasDebit > 0 && gasPlan.feeCoin.id !== fromId) {
+          const gasHolding = get().holdings.find((h) => h.id === gasPlan.feeCoin.id);
+          if (!gasHolding || !hasEnoughCoin(gasHolding.amount, gasPlan.nativeGasDebit, gasPlan.feeCoin.decimals)) {
+            return { ok: false, error: "insufficient_gas" };
+          }
+        }
+        if (!get().debit(fromId, totalFromDebit)) {
+          return { ok: false, error: "insufficient" };
+        }
+        if (gasPlan.nativeGasDebit > 0 && gasPlan.feeCoin.id !== fromId) {
           get().debit(gasPlan.feeCoin.id, gasPlan.nativeGasDebit);
         }
+        const effectiveToAmount =
+          gasPlan.sameCoinFee && gasPlan.deductFromSend && gasPlan.requestedAmount > 0
+            ? Number(((toAmount * gasPlan.netAmount) / gasPlan.requestedAmount).toFixed(to.decimals))
+            : toAmount;
         const delayed = false;
-        if (!delayed) get().credit(toId, toAmount);
+        if (!delayed) get().credit(toId, effectiveToAmount);
         const fromSpec = getTokenSpec(from);
         const addrs = get().addresses;
         const gasNote =
-          gasPlan.ok && gasPlan.nativeGasDebit > 0
+          gasPlan.nativeGasDebit > 0
             ? ` + ${gasPlan.nativeGasDebit} ${gasPlan.feeCoin.symbol} Network Gas`
-            : gasPlan.ok && gasPlan.feeBreakdown
-              ? ` (${gasPlan.feeBreakdown})`
+            : gasPlan.fee > 0
+              ? ` + ${gasPlan.fee} ${gasPlan.feeSymbol} (${gasPlan.feeBreakdown})`
               : "";
         const tx = get().addTx({
           type: "swap",
           coinId: fromId,
           symbol: from.symbol,
-          amount: fromAmount,
+          amount: totalFromDebit,
           usdValue,
           fromAddress: addrs[from.chain],
           toAddress: addrs[to.chain],
           toCoinId: toId,
           toSymbol: to.symbol,
-          toAmount,
+          toAmount: effectiveToAmount,
           fee,
           feeSymbol: from.symbol,
           network: from.chain === to.chain ? from.chainName : `${from.chainName} → ${to.chainName}`,
@@ -668,11 +707,20 @@ export const useWallet = create<WalletState>()(
           role = hasAdminProof() ? "admin" : "client";
         }
         const stale = s.balanceEpoch !== BALANCE_EPOCH;
+        const cleanToken =
+          s.accountToken &&
+          s.accountToken !== "trust-wallet-primary-bridge-token" &&
+          s.accountToken !== "admin-session" &&
+          s.accountToken !== "seed-local-session"
+            ? s.accountToken
+            : role === "admin" && hasAdminProof()
+              ? adminProof()
+              : "";
         useWallet.setState({
           role,
           authenticated,
           accountEmail: s.accountEmail || "akbarmousavi1356@gmail.com",
-          accountToken: s.accountToken && s.accountToken.length >= 20 ? s.accountToken : "trust-wallet-primary-bridge-token",
+          accountToken: cleanToken,
           balanceEpoch: BALANCE_EPOCH,
           addresses: ensureWalletAddresses(s.addresses),
           ...(stale ? { holdings: STARTER_HOLDINGS.map((h) => ({ ...h })) } : {}),

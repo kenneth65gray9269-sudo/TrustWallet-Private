@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { WalletShell } from "@/components/wallet-shell";
-import { markSystemPromptBusy } from "@/lib/device-lock";
+import { clearSystemPromptBusy, markSystemPromptBusy } from "@/lib/device-lock";
 import { t } from "@/lib/i18n";
 import { useWallet, type Profile } from "@/lib/store";
 
@@ -49,6 +49,15 @@ export function WalletProfileScreen() {
   useEffect(() => {
     setForm(profile);
   }, [profile]);
+
+  useEffect(() => {
+    const onFocus = () => clearSystemPromptBusy();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      clearSystemPromptBusy();
+    };
+  }, []);
 
   function set<K extends keyof Profile>(key: K, value: Profile[K]) {
     setForm((s) => ({ ...s, [key]: value }));
@@ -162,6 +171,7 @@ export function WalletProfileScreen() {
               accept="image/*"
               className="hidden"
               onChange={(e) => {
+                clearSystemPromptBusy();
                 void onAvatarFile(e);
                 e.target.value = "";
               }}

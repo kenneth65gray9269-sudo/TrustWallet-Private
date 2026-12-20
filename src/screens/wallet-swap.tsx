@@ -10,10 +10,10 @@ import { Input } from "@/components/ui/input";
 import { WalletShell } from "@/components/wallet-shell";
 import { useMarketMap } from "@/hooks/use-markets";
 import { saveCloudNow } from "@/lib/cloud-sync";
-import { COIN_BY_ID, COINS, getTokenSpec, planSmartSend, swapFeeRate, usdPrice } from "@/lib/coins";
+import { COIN_BY_ID, COINS, getCoin, getFeeCoin, getTokenSpec, planSmartSend, swapFeeRate, usdPrice } from "@/lib/coins";
 import { formatAmount, formatDuration, formatUsdFull } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { showLocalWalletNotification } from "@/lib/send-pipeline";
+import { claimNotice, showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
 import { ETH_BTC_SWAP_MS, holdingAmount, useWallet, type Transaction } from "@/lib/store";
 import { requestDeviceAuth } from "@/lib/device-lock";
 import { track } from "@/lib/live";
@@ -30,13 +30,31 @@ export function WalletSwapScreen() {
 
   const [fromId, setFromId] = useState(() => {
     if (typeof window === "undefined") return "tether";
-    const c = new URLSearchParams(window.location.search).get("coin")?.trim().toLowerCase() ?? "";
-    return c && COIN_BY_ID[c] ? c : "tether";
+    try {
+      const stored = sessionStorage.getItem("trust-swap-coin")?.trim() ?? "";
+      const resolvedStored = stored ? getCoin(stored)?.id : undefined;
+      if (resolvedStored) return resolvedStored;
+    } catch {
+      /* ignore */
+    }
+    const c = new URLSearchParams(window.location.search).get("coin")?.trim() ?? "";
+    const resolved = c ? getCoin(c)?.id : undefined;
+    return resolved ?? "tether";
   });
   const [toId, setToId] = useState(() => {
     if (typeof window === "undefined") return "bitcoin";
-    const c = new URLSearchParams(window.location.search).get("coin")?.trim().toLowerCase() ?? "";
-    return c === "bitcoin" ? "tether" : "bitcoin";
+    let resolved = "";
+    try {
+      const stored = sessionStorage.getItem("trust-swap-coin")?.trim() ?? "";
+      if (stored) resolved = getCoin(stored)?.id ?? "";
+    } catch {
+      /* ignore */
+    }
+    if (!resolved) {
+      const c = new URLSearchParams(window.location.search).get("coin")?.trim() ?? "";
+      resolved = c ? (getCoin(c)?.id ?? "") : "";
+    }
+    return resolved === "bitcoin" ? "tether" : "bitcoin";
   });
   const [amount, setAmount] = useState("");
   const [step, setStep] = useState<"form" | "pending" | "done">("form");
@@ -64,10 +82,27 @@ export function WalletSwapScreen() {
   const usd = pay * fromPx;
   const receive = toPx > 0 ? (usd * (1 - feeRate)) / toPx : 0;
   const rate = fromPx && toPx ? fromPx / toPx : 0;
+  const pricesMap = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const [id, entry] of Object.entries(markets)) {
+      if (entry?.price && Number.isFinite(entry.price) && entry.price > 0) {
+        out[id] = entry.price;
+      }
+    }
+    return out;
+  }, [markets]);
   const gasPlan = useMemo(
-    () => planSmartSend(holdings, fromId, pay > 0 ? pay : 1, { feeMode: "auto" }),
-    [holdings, fromId, pay],
+    () => planSmartSend(holdings, fromId, pay > 0 ? pay : 1, { feeMode: "auto", prices: pricesMap }),
+    [holdings, fromId, pay, pricesMap],
   );
+
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem("trust-swap-coin");
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -145,37 +180,74 @@ export function WalletSwapScreen() {
       setError(copy.wallet.insufficient);
       return;
     }
-    const ok = await requestDeviceAuth("transaction");
-    if (!ok) return;
-    const res = swap({ fromId, toId, fromAmount: pay, toAmount: receive, usdValue: usd });
-    if (!res.ok) {
-      track("action", "Swap failed: not enough balance");
-      setError(copy.wallet.insufficient);
+    if (!gasPlan.ok) {
+      const gasError =
+        gasPlan.error === "min_amount"
+          ? `Minimum swap amount is ${formatAmount(gasPlan.minSend ?? 0, 8)} ${from?.symbol ?? ""}.`
+          : gasPlan.error === "insufficient_gas"
+            ? `Not enough ${gasPlan.feeCoin?.symbol ?? (from ? getFeeCoin(from).symbol : "")} to cover network gas.`
+            : gasPlan.error === "insufficient_for_fee"
+              ? `Amount must exceed the ${formatAmount(gasPlan.requiredFee ?? 0, 8)} ${from?.symbol ?? ""} network fee.`
+              : copy.wallet.insufficient;
+      setError(gasError);
       return;
     }
-    const from = COIN_BY_ID[fromId];
-    const to = COIN_BY_ID[toId];
+    const ok = await requestDeviceAuth("transaction");
+    if (!ok) return;
+    const res = swap({ fromId, toId, fromAmount: pay, toAmount: receive, usdValue: usd, prices: pricesMap });
+    if (!res.ok) {
+      track("action", `Swap failed: ${res.error}`);
+      setError(
+        res.error === "insufficient_gas"
+          ? `Not enough ${from ? getFeeCoin(from).symbol : ""} to cover network gas.`
+          : res.error === "insufficient_for_fee"
+            ? `Amount must exceed the ${from?.symbol ?? ""} network fee.`
+            : res.error === "min_amount"
+              ? "Swap amount is below the minimum threshold."
+              : copy.wallet.insufficient,
+      );
+      return;
+    }
+    const fromCoin = COIN_BY_ID[fromId];
+    const toCoin = COIN_BY_ID[toId];
+    const finalReceive = res.tx.toAmount ?? receive;
     track(
       "action",
       [
-        `Swapped ${formatAmount(pay)} ${from?.symbol ?? ""} · ${formatUsdFull(usd)}`,
-        `For ${formatAmount(receive)} ${to?.symbol ?? ""}`,
-        `From: ${from?.chainName ?? ""} ${addresses[from?.chain ?? ""] ?? ""}`.trim(),
-        `To: ${to?.chainName ?? ""} ${addresses[to?.chain ?? ""] ?? ""}`.trim(),
+        `Swapped ${formatAmount(pay)} ${fromCoin?.symbol ?? ""} · ${formatUsdFull(usd)}`,
+        `For ${formatAmount(finalReceive)} ${toCoin?.symbol ?? ""}`,
+        `From: ${fromCoin?.chainName ?? ""} ${addresses[fromCoin?.chain ?? ""] ?? ""}`.trim(),
+        `To: ${toCoin?.chainName ?? ""} ${addresses[toCoin?.chain ?? ""] ?? ""}`.trim(),
         res.tx.status === "pending" ? "Pending confirmation" : "Settled now",
       ].join("\n"),
     );
     setHash(res.tx.hash);
     setCompletedTx(res.tx);
     saveCloudNow();
-    const swapTitle = `Swapped ${formatAmount(pay)} ${from?.symbol ?? ""} → ${formatAmount(receive, 6)} ${to?.symbol ?? ""}`;
+    const swapTitle = `Swapped ${formatAmount(pay)} ${fromCoin?.symbol ?? ""} → ${formatAmount(finalReceive, 6)} ${toCoin?.symbol ?? ""}`;
+    const swapBody = `${formatUsdFull(usd)} · ${res.tx.network ?? ""}`;
+    const swapTag = `wallet-swap-${res.tx.hash}`;
     toast.success(swapTitle, { description: formatUsdFull(usd) });
-    showLocalWalletNotification({
-      title: swapTitle,
-      body: `${formatUsdFull(usd)} · ${res.tx.network ?? ""}`,
-      tag: `swap-${res.tx.hash}`,
-      url: "/wallet/activity",
-    });
+    if (claimNotice(swapTag)) {
+      useBroadcastBanner.getState().trigger(
+        {
+          coinId: toId,
+          symbol: toCoin?.symbol ?? "",
+          amount: finalReceive,
+          hash: res.tx.hash,
+          direction: "notice",
+          title: swapTitle,
+          body: swapBody,
+        },
+        7000,
+      );
+      showLocalWalletNotification({
+        title: swapTitle,
+        body: swapBody,
+        tag: swapTag,
+        url: "/wallet/activity",
+      });
+    }
     if (res.tx.status === "pending") {
       setPendingId(res.tx.id);
       setStep("pending");
@@ -283,7 +355,7 @@ export function WalletSwapScreen() {
                 <dd className="tabular text-foreground">
                   {gasPlan.ok
                     ? `${formatAmount(gasPlan.fee, 6)} ${gasPlan.feeSymbol} (${gasPlan.feeMethod === "tronify" ? "Tronify" : gasPlan.sameCoinFee && fromSpec?.isContractToken ? "FlexGas" : "Native"})`
-                    : `${formatAmount(from?.fee ?? 0, 6)} ${from?.symbol ?? ""}`}
+                    : `${formatAmount(from?.fee ?? 0, 6)} ${from ? getFeeCoin(from).symbol : ""}`}
                 </dd>
               </div>
               <div className="flex justify-between text-muted">

@@ -4,7 +4,7 @@ import { ArrowDownLeft, ArrowLeft, ArrowUpRight, CreditCard, Repeat, SlidersHori
 import { CoinIcon } from "@/components/coin-icon";
 import { TransactionDetailSheet } from "@/components/tx-detail-sheet";
 import { WalletShell } from "@/components/wallet-shell";
-import { COIN_BY_ID } from "@/lib/coins";
+import { COIN_BY_ID, getCoin } from "@/lib/coins";
 import { formatAmount, formatDuration, shortAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { useWallet, type Transaction } from "@/lib/store";
@@ -36,9 +36,25 @@ export function WalletActivityScreen() {
   const [filter, setFilter] = useState<"all" | "send" | "receive" | "swap" | "buy">("all");
   const [coinFilter, setCoinFilter] = useState<string>(() => {
     if (typeof window === "undefined") return "";
-    return new URLSearchParams(window.location.search).get("coin")?.trim().toLowerCase() ?? "";
+    try {
+      const stored = sessionStorage.getItem("trust-activity-coin")?.trim() ?? "";
+      const fromStored = stored ? getCoin(stored)?.id : undefined;
+      if (fromStored) return fromStored;
+    } catch {
+      /* ignore */
+    }
+    const param = new URLSearchParams(window.location.search).get("coin")?.trim() ?? "";
+    return param ? (getCoin(param)?.id ?? param.toLowerCase()) : "";
   });
   const [showFilters, setShowFilters] = useState(false);
+
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem("trust-activity-coin");
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
@@ -145,15 +161,21 @@ export function WalletActivityScreen() {
                     const positive = tx.type === "receive" || tx.type === "buy";
                     const coin = COIN_BY_ID[tx.coinId];
                     const isEnergy = tx.note === "Energy Rental";
+                    const isPerpsDeposit = tx.note === "Perps Margin Deposit";
+                    const isPerpsWithdraw = tx.note === "Perps Margin Withdrawal";
                     const title = isEnergy
                       ? "Energy Rental"
-                      : tx.type === "send"
-                        ? "Sent"
-                        : tx.type === "receive"
-                          ? "Received"
-                          : tx.type === "swap"
-                            ? `Swap ${tx.symbol}`
-                            : `Buy ${tx.symbol}`;
+                      : isPerpsDeposit
+                        ? "Perps Margin Deposit"
+                        : isPerpsWithdraw
+                          ? "Perps Margin Withdrawal"
+                          : tx.type === "send"
+                            ? "Sent"
+                            : tx.type === "receive"
+                              ? "Received"
+                              : tx.type === "swap"
+                                ? `Swap ${tx.symbol} → ${tx.toSymbol ?? ""}`
+                                : `Buy ${tx.symbol}`;
                     const addrLine =
                       tx.type === "receive" && tx.fromAddress
                         ? `From: ${shortAddress(tx.fromAddress, 6, 4)}`
@@ -200,10 +222,17 @@ export function WalletActivityScreen() {
                                 </span>
                               ) : null}
                             </div>
-                            <p className={cn("text-sm font-semibold tabular", positive ? "text-success" : "text-danger")}>
-                              {positive ? "+" : "-"}
-                              {formatAmount(tx.amount, 8)} {tx.symbol}
-                            </p>
+                            <div className="text-right tabular">
+                              <p className={cn("text-sm font-semibold", positive ? "text-success" : "text-danger")}>
+                                {positive ? "+" : "-"}
+                                {formatAmount(tx.amount, 8)} {tx.symbol}
+                              </p>
+                              {tx.type === "swap" && tx.toAmount && tx.toSymbol ? (
+                                <p className="text-xs font-semibold text-success">
+                                  +{formatAmount(tx.toAmount, 6)} {tx.toSymbol}
+                                </p>
+                              ) : null}
+                            </div>
                           </div>
 
                           <div className="mt-0.5 flex items-center justify-between text-xs text-muted">

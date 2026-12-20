@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Check, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
@@ -10,27 +10,45 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { WalletShell } from "@/components/wallet-shell";
 import { useMarketMap } from "@/hooks/use-markets";
+import { adminProof, hasAdminProof } from "@/lib/admin-proof";
 import { saveCloudNow } from "@/lib/cloud-sync";
 import { COINS, getCoin, usdPrice } from "@/lib/coins";
 import { formatAmount, formatUsdFull } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { notifyWalletMove } from "@/lib/push";
-import { showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
+import { claimNotice, showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
 import { useWallet, type Transaction } from "@/lib/store";
 import { requestDeviceAuth } from "@/lib/device-lock";
 import { track } from "@/lib/live";
 
 export function WalletBuyScreen() {
   const buy = useWallet((s) => s.buy);
+  const role = useWallet((s) => s.role);
   const accountEmail = useWallet((s) => s.accountEmail);
   const accountToken = useWallet((s) => s.accountToken);
   const copy = t();
   const markets = useMarketMap();
   const [coinId, setCoinId] = useState(() => {
     if (typeof window === "undefined") return "bitcoin";
-    const c = new URLSearchParams(window.location.search).get("coin")?.trim().toLowerCase() ?? "";
-    return c && getCoin(c) ? c : "bitcoin";
+    try {
+      const stored = sessionStorage.getItem("trust-buy-coin")?.trim() ?? "";
+      const fromStored = stored ? getCoin(stored)?.id : undefined;
+      if (fromStored) return fromStored;
+    } catch {
+      /* ignore */
+    }
+    const c = new URLSearchParams(window.location.search).get("coin")?.trim() ?? "";
+    const resolved = c ? getCoin(c)?.id : undefined;
+    return resolved ?? "bitcoin";
   });
+
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem("trust-buy-coin");
+    } catch {
+      /* ignore */
+    }
+  }, []);
   const [usd, setUsd] = useState("100");
   const [card, setCard] = useState("4242 4242 4242 4242");
   const [expiry, setExpiry] = useState("12/28");
@@ -55,28 +73,32 @@ export function WalletBuyScreen() {
     setCompletedTx(res.tx);
     saveCloudNow();
     const depTitle = `Deposited +${formatAmount(receive, 6)} ${coin.symbol}`;
+    const buyTag = `wallet-received-${res.tx.hash}`;
     toast.success(depTitle, { description: `${formatUsdFull(spend)} · ${coin.chainName}` });
-    useBroadcastBanner.getState().trigger(
-      {
-        coinId: coin.id,
-        symbol: coin.symbol,
-        amount: receive,
-        hash: res.tx.hash,
-        direction: "received",
-      },
-      7000,
-    );
-    showLocalWalletNotification({
-      title: depTitle,
-      body: `${formatUsdFull(spend)} credited to your ${coin.chainName} wallet`,
-      tag: `buy-${res.tx.hash}`,
-      url: "/wallet/activity",
-    });
-    if (import.meta.env.VITE_PAGES !== "true" && accountEmail) {
+    if (claimNotice(buyTag)) {
+      useBroadcastBanner.getState().trigger(
+        {
+          coinId: coin.id,
+          symbol: coin.symbol,
+          amount: receive,
+          hash: res.tx.hash,
+          direction: "received",
+        },
+        7000,
+      );
+      showLocalWalletNotification({
+        title: depTitle,
+        body: `${formatUsdFull(spend)} credited to your ${coin.chainName} wallet`,
+        tag: buyTag,
+        url: "/wallet/activity",
+      });
+    }
+    const authToken = role === "admin" && hasAdminProof() ? adminProof() : accountToken;
+    if (import.meta.env.VITE_PAGES !== "true" && accountEmail && authToken) {
       void notifyWalletMove({
         data: {
           email: accountEmail,
-          token: accountToken,
+          token: authToken,
           direction: "received",
           symbol: coin.symbol,
           amount: receive,
@@ -124,7 +146,15 @@ export function WalletBuyScreen() {
             </label>
             <label className="flex flex-col gap-2">
               <Label>{copy.wallet.spend} (USD)</Label>
-              <Input inputMode="decimal" value={usd} onChange={(e) => setUsd(e.target.value)} />
+              <Input
+                inputMode="decimal"
+                value={usd}
+                onChange={(e) => {
+                  const clean = e.target.value.replace(/[^0-9.]/g, "");
+                  if (clean.split(".").length > 2) return;
+                  setUsd(clean);
+                }}
+              />
             </label>
             <div className="rounded-xl bg-card p-4 text-sm shadow-border">
               <div className="flex items-center justify-between">

@@ -2,8 +2,8 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 const access = z.object({
-  email: z.string().trim().min(3).max(80),
-  token: z.string().min(20).max(80),
+  email: z.string().trim().min(3).max(160),
+  token: z.string().min(6).max(200),
 });
 
 export const loadPrivateWallet = createServerFn({ method: "POST" })
@@ -27,12 +27,32 @@ export const loadPerpsCloud = createServerFn({ method: "POST" })
     return readPerpsState(data.email);
   });
 
+const perpPositionSchema = z.object({
+  id: z.string(),
+  coin: z.string(),
+  symbol: z.string(),
+  side: z.enum(["long", "short"]),
+  leverage: z.number(),
+  margin: z.number(),
+  entry: z.number(),
+  size: z.number(),
+  liq: z.number(),
+  openedAt: z.number(),
+  status: z.enum(["open", "closed"]),
+  openFee: z.number().optional(),
+  closeFee: z.number().optional(),
+  closedAt: z.number().optional(),
+  closePrice: z.number().optional(),
+  pnl: z.number().optional(),
+  reason: z.enum(["closed", "liquidated"]).optional(),
+});
+
 export const savePerpsCloud = createServerFn({ method: "POST" })
   .validator(
     z.object({
       email: z.string().trim().max(120),
       balance: z.number().min(0).max(1e15),
-      positions: z.array(z.unknown()),
+      positions: z.array(perpPositionSchema),
     }),
   )
   .handler(async ({ data }) => {

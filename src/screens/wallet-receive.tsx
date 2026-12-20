@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { WalletShell } from "@/components/wallet-shell";
 import { useMarketMap } from "@/hooks/use-markets";
 import { COIN_BY_ID, COINS, getCoin, usdPrice } from "@/lib/coins";
+import { markSystemPromptBusy } from "@/lib/device-lock";
 import { buildPaymentUri, getExplorer, tokenStandardBadge } from "@/lib/explorer";
 import { formatAmount, formatUsdFull } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -297,7 +298,11 @@ export function WalletReceiveScreen() {
             to="/wallet/buy"
             search={{ coin: coin.id } as never}
             onClick={() => {
-              window.history.pushState({}, "", `/wallet/buy?coin=${encodeURIComponent(coin.id)}`);
+              try {
+                sessionStorage.setItem("trust-buy-coin", coin.id);
+              } catch {
+                /* ignore */
+              }
             }}
             className="flex h-12 w-full items-center justify-center gap-2.5 rounded-full bg-[#1b1d28] text-sm font-semibold text-white hover:bg-[#242736]"
           >
@@ -309,9 +314,10 @@ export function WalletReceiveScreen() {
 
           {address ? (
             <a
-              href={explorer.addressUrl(address)}
+              href={`/wallet/tx/${encodeURIComponent(address)}?chain=${encodeURIComponent(coin.chain)}`}
               target="_blank"
               rel="noreferrer"
+              onClick={() => markSystemPromptBusy(4000)}
               className="flex items-center justify-center gap-1.5 text-xs text-zinc-400 hover:text-white"
             >
               <span>View address on {explorer.name}</span>

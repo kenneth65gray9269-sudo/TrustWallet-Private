@@ -4,13 +4,17 @@ import {
   BALANCE_EPOCH,
   COINS,
   COIN_BY_ID,
+  COIN_BY_SYMBOL,
   STARTER_HOLDINGS,
   applyReceiveCredit,
   applySmartSendDebit,
   getCoin,
+  getFeeCoin,
   getTokenSpec,
+  hasEnoughCoin,
   makeChainTxHash,
   planSmartSend,
+  subCoinAmount,
   type FeeMode,
 } from "@/lib/coins";
 import {
@@ -71,27 +75,76 @@ export async function issueWalletSession(email: string, password: string) {
   return { ok: true as const, token };
 }
 
+const REJECTED_TOKENS = new Set([
+  "admin-session",
+  "seed-local-session",
+  "trust-wallet-primary-bridge-token",
+  "static-pages-seed-token",
+]);
+
+export async function isVerifiedAdminToken(token: string): Promise<boolean> {
+  const clean = (token || "").trim();
+  if (!clean || REJECTED_TOKENS.has(clean)) return false;
+  if (sameToken(ADMIN_ACCOUNT.password, clean)) return true;
+  if (clean.length < 20) return false;
+  await ensureSessions();
+  const sql = await getSql();
+  const rows = await sql.query<{ token: string }>(
+    "select token from wallet_sessions where email = $1",
+    [ADMIN],
+  );
+  return Boolean(rows[0] && sameToken(rows[0].token, clean));
+}
+
+export async function walletSessionMatches(email: string, token: string): Promise<boolean> {
+  const clean = (token || "").trim();
+  const normalized = (email || "").trim().toLowerCase();
+  if (!clean || clean.length < 20 || REJECTED_TOKENS.has(clean)) return false;
+  await ensureSessions();
+  const sql = await getSql();
+  const rows = await sql.query<{ email: string; token: string; wallet_email: string }>(
+    "select email, token, wallet_email from wallet_sessions where email = $1 or wallet_email = $1",
+    [normalized],
+  );
+  return rows.some((row) => sameToken(row.token, clean));
+}
+
 export async function walletEmailFor(actorEmail: string, token: string): Promise<string> {
   const email = (actorEmail || "").trim().toLowerCase();
-  if (!email) return DEFAULT_APP_EMAIL;
-  if (email === ADMIN) return DEFAULT_APP_EMAIL;
-  if (email === TRUST_PRIMARY) return TRUST_PRIMARY;
-  if (email === FEITIAN_PRIMARY) return FEITIAN_PRIMARY;
-  if (email.endsWith("@feitian.ledger")) return email;
-  if (email.startsWith("seed-") && email.endsWith("@wallet.local")) return email;
-  if (token && token.length >= 20) {
-    if (await sessionMatches(email, token)) return email;
+  const cleanToken = (token || "").trim();
+  if (!cleanToken || REJECTED_TOKENS.has(cleanToken)) return "";
+
+  if (sameToken(ADMIN_ACCOUNT.password, cleanToken)) {
+    if (!email || email === ADMIN) return DEFAULT_APP_EMAIL;
+    return email;
+  }
+
+  if (cleanToken.length >= 20) {
+    if (email && (await sessionMatches(email, cleanToken))) {
+      return email;
+    }
     await ensureSessions();
     const sql = await getSql();
-    const rows = await sql.query<{ token: string; wallet_email: string }>(
+    const adminRows = await sql.query<{ token: string; wallet_email: string }>(
       "select token, wallet_email from wallet_sessions where email = $1",
-      [email],
+      [ADMIN],
     );
-    if (rows[0] && sameToken(rows[0].token, token)) return rows[0].wallet_email;
+    if (adminRows[0] && sameToken(adminRows[0].token, cleanToken)) {
+      if (!email || email === ADMIN) return adminRows[0].wallet_email || DEFAULT_APP_EMAIL;
+      return email;
+    }
+    if (email) {
+      const rows = await sql.query<{ token: string; wallet_email: string }>(
+        "select token, wallet_email from wallet_sessions where email = $1 or wallet_email = $1",
+        [email],
+      );
+      for (const row of rows) {
+        if (sameToken(row.token, cleanToken)) return row.wallet_email;
+      }
+    }
   }
-  const existing = await loadUserWallet(email);
-  if (existing) return email;
-  return DEFAULT_APP_EMAIL;
+
+  return "";
 }
 
 function defaultTrustWallet(): CloudWallet & { restoreMark: number } {
@@ -311,6 +364,7 @@ export async function listPlatformAddressBook(actorEmail: string, token: string,
 export async function lookupPlatformUser(actorEmail: string, token: string, to: string, coinId?: string) {
   void coinId;
   const sender = await walletEmailFor(actorEmail, token);
+  if (!sender) return { ok: true as const, found: false as const };
   const found = await resolveRecipient(to);
   if (!found || found.email !== sender) {
     return { ok: true as const, found: false as const };
@@ -353,18 +407,19 @@ async function transferToUserNow(input: {
   memo?: string;
 }) {
   const senderEmail = await walletEmailFor(input.actorEmail, input.token);
+  if (!senderEmail) return { ok: false as const, error: "auth" as const };
   const coin = COIN_BY_ID[input.coinId];
   if (!coin) return { ok: false as const, error: "asset" as const };
   if (!Number.isFinite(input.amount) || input.amount <= 0 || input.amount > 1e12) {
     return { ok: false as const, error: "amount" as const };
   }
+  if (!validateAddress(input.to.trim(), coin.kind)) {
+    return { ok: false as const, error: "user" as const };
+  }
   const sender = await loadByEmail(senderEmail);
   if (!sender) return { ok: false as const, error: "wallet" as const };
   if (ownsAddress(sender, input.to.trim())) return { ok: false as const, error: "self" as const };
   const recipient = await resolveRecipient(input.to);
-  if (!recipient && !validateAddress(input.to.trim(), coin.kind)) {
-    return { ok: false as const, error: "user" as const };
-  }
   if (recipient && recipient.email === senderEmail) return { ok: false as const, error: "self" as const };
   const plan = planSmartSend(sender.holdings ?? [], coin.id, input.amount, {
     feeMode: input.feeMode,
@@ -464,10 +519,10 @@ async function transferToUserNow(input: {
     memo: cleanMemo,
     feeBreakdown: plan.feeBreakdown,
   };
-  sender.transactions = [...newSenderTxs, ...(sender.transactions ?? [])].slice(0, 200);
+  sender.transactions = [...newSenderTxs, ...(sender.transactions ?? [])].slice(0, 1000);
   await saveByEmail(senderEmail, sender);
   if (recipient) {
-    recipient.wallet.transactions = [received, ...(recipient.wallet.transactions ?? [])].slice(0, 200);
+    recipient.wallet.transactions = [received, ...(recipient.wallet.transactions ?? [])].slice(0, 1000);
     await saveByEmail(recipient.email, recipient.wallet);
   }
   const { notifyMovement } = await import("./push-send");
@@ -535,14 +590,20 @@ async function confirmPeer(email: string, hash: string) {
   const peer = await loadByEmail(email);
   if (!peer) return;
   let changed = false;
+  const pendingNotes: Transaction[] = [];
   for (const tx of peer.transactions ?? []) {
     if (tx.hash !== hash || tx.status !== "pending") continue;
     if (tx.type !== "send" && tx.type !== "receive") continue;
     if (tx.type === "receive") peer.holdings = applyReceiveCredit(peer.holdings ?? [], tx.coinId, tx.amount);
     tx.status = "confirmed";
     changed = true;
+    pendingNotes.push(tx);
+  }
+  if (!changed) return;
+  await saveByEmail(email, peer);
+  const { notifyMovement } = await import("./push-send");
+  for (const tx of pendingNotes) {
     const coin = COIN_BY_ID[tx.coinId];
-    const { notifyMovement } = await import("./push-send");
     await notifyMovement({
       emails: [email],
       direction: tx.type === "receive" ? "received" : "sent",
@@ -555,7 +616,6 @@ async function confirmPeer(email: string, hash: string) {
       account: email,
     }).catch(() => undefined);
   }
-  if (changed) await saveByEmail(email, peer);
 }
 
 export async function startPlatformSend(input: {
@@ -586,10 +646,14 @@ async function startPlatformSendNow(input: {
   memo?: string;
 }) {
   const senderEmail = await walletEmailFor(input.actorEmail, input.token);
+  if (!senderEmail) return { ok: false as const, error: "auth" as const };
   const coin = COIN_BY_ID[input.coinId];
   if (!coin) return { ok: false as const, error: "asset" as const };
   if (!Number.isFinite(input.amount) || input.amount <= 0 || input.amount > 1e12) {
     return { ok: false as const, error: "amount" as const };
+  }
+  if (!validateAddress(input.to.trim(), coin.kind)) {
+    return { ok: false as const, error: "user" as const };
   }
   const sender = await loadByEmail(senderEmail);
   if (!sender) return { ok: false as const, error: "wallet" as const };
@@ -694,8 +758,8 @@ async function startPlatformSendNow(input: {
     settlesAt,
     peerEmail: senderEmail,
   };
-  sender.transactions = [...newSenderTxs, ...(sender.transactions ?? [])].slice(0, 200);
-  recipient.wallet.transactions = [received, ...(recipient.wallet.transactions ?? [])].slice(0, 200);
+  sender.transactions = [...newSenderTxs, ...(sender.transactions ?? [])].slice(0, 1000);
+  recipient.wallet.transactions = [received, ...(recipient.wallet.transactions ?? [])].slice(0, 1000);
   await saveByEmail(senderEmail, sender);
   await saveByEmail(recipient.email, recipient.wallet);
   const timer = setTimeout(() => {
@@ -751,33 +815,63 @@ export async function mutatePendingTransfer(input: {
 }): Promise<{ ok: true; wallet: CloudWallet } | { ok: false; error: string }> {
   return serial(async () => {
     const email = await walletEmailFor(input.actorEmail, input.token);
+    if (!email) return { ok: false as const, error: "auth" };
     const wallet = await loadByEmail(email);
     if (!wallet) return { ok: false as const, error: "wallet" };
     const tx = (wallet.transactions ?? []).find((t) => t.hash === input.txHash || t.id === input.txHash);
     if (!tx) return { ok: false as const, error: "missing" };
     if (tx.status !== "pending") return { ok: false as const, error: "already_settled" };
+    if (tx.type !== "send") return { ok: false as const, error: "only_sender_can_rbf" };
+
+    const txCoin = COIN_BY_ID[tx.coinId];
+    const feeCoin =
+      (tx.feeSymbol ? COIN_BY_SYMBOL[tx.feeSymbol.toUpperCase()] : undefined) ??
+      (txCoin ? getFeeCoin(txCoin) : undefined);
 
     if (input.action === "speed_up") {
+      const extraFee = tx.fee > 0 ? Number((tx.fee * 0.15).toFixed(8)) : 0;
+      if (extraFee > 0 && feeCoin) {
+        const currentHoldings = wallet.holdings ?? [];
+        const feeHolding = currentHoldings.find((h) => h.id === feeCoin.id);
+        if (!feeHolding || !hasEnoughCoin(feeHolding.amount, extraFee, feeCoin.decimals)) {
+          return { ok: false as const, error: "insufficient_fee" };
+        }
+        wallet.holdings = currentHoldings.map((h) =>
+          h.id === feeCoin.id
+            ? { ...h, amount: subCoinAmount(h.amount, extraFee, feeCoin.decimals) }
+            : h,
+        );
+      }
       tx.status = "confirmed";
       tx.settlesAt = undefined;
-      tx.fee = Number((tx.fee * 1.15).toFixed(8));
+      tx.fee = Number((tx.fee + extraFee).toFixed(8));
       tx.feeBreakdown = `${tx.feeBreakdown || "Priority Gas"} · RBF Accelerated (+15% Priority Fee)`;
-      if (tx.type === "receive") {
-        wallet.holdings = applyReceiveCredit(wallet.holdings ?? [], tx.coinId, tx.amount);
-      }
       await saveByEmail(email, wallet);
       if (tx.peerEmail) {
         await confirmPeer(tx.peerEmail, tx.hash);
       }
+      const { notifyMovement } = await import("./push-send");
+      await notifyMovement({
+        emails: [email],
+        direction: "sent",
+        symbol: tx.symbol,
+        amount: tx.amount,
+        usd: tx.usdValue,
+        counterparty: tx.toAddress || "",
+        network: txCoin?.chainName ?? tx.network ?? "",
+        hash: tx.hash,
+        account: email,
+      }).catch(() => undefined);
       return { ok: true as const, wallet };
     }
 
-    // Cancel pending transaction and refund debited amount to sender
+    // Cancel pending send transaction and refund debited principal + network fee to sender
     tx.status = "failed";
     tx.settlesAt = undefined;
     tx.note = "Cancelled via Replace-By-Fee (RBF)";
-    if (tx.type === "send" || tx.type === "swap") {
-      wallet.holdings = applyReceiveCredit(wallet.holdings ?? [], tx.coinId, tx.amount);
+    wallet.holdings = applyReceiveCredit(wallet.holdings ?? [], tx.coinId, tx.amount);
+    if (tx.fee > 0 && feeCoin) {
+      wallet.holdings = applyReceiveCredit(wallet.holdings, feeCoin.id, tx.fee);
     }
     await saveByEmail(email, wallet);
     if (tx.peerEmail) {
@@ -989,13 +1083,14 @@ export async function lookupExplorerEntity(
     for (const rawT of entry.wallet.transactions ?? []) {
       const t = enrichTxForExplorer(rawT, entry.wallet);
       const tCoin = COIN_BY_ID[t.coinId] ?? getCoin(t.symbol);
+      const tToCoin = t.toCoinId ? COIN_BY_ID[t.toCoinId] : undefined;
       const isFrom = sameAddress(t.fromAddress || "", q);
       const isTo = sameAddress(t.toAddress || "", q);
       const isImplicitOwnerChain =
         ownerEntry !== null &&
         entry.email === ownerEntry.email &&
-        tCoin !== undefined &&
-        sameAddress(ownerEntry.wallet.addresses?.[tCoin.chain] || "", q);
+        ((tCoin !== undefined && sameAddress(ownerEntry.wallet.addresses?.[tCoin.chain] || "", q)) ||
+          (tToCoin !== undefined && sameAddress(ownerEntry.wallet.addresses?.[tToCoin.chain] || "", q)));
 
       if (!isFrom && !isTo && !isImplicitOwnerChain) continue;
 
@@ -1026,18 +1121,36 @@ export async function lookupExplorerEntity(
     }
   }
 
-  if (!ownerEntry && compatibleCoins.length === 0 && txMatchesByKey.size === 0) {
+  const hint = (chainHint || "").trim().toLowerCase();
+  const isRawHex64 = /^[a-fA-F0-9]{64}$/.test(q);
+  const isPrefixedHex64 = /^0x[a-fA-F0-9]{64}$/.test(q);
+  const effectiveCompatibleCoins =
+    !ownerEntry && txMatchesByKey.size === 0
+      ? compatibleCoins.filter((c) => {
+          if (isRawHex64 && c.chain === "near" && hint !== "near") return false;
+          if (isPrefixedHex64 && c.chain === "sui" && hint !== "sui") return false;
+          return true;
+        })
+      : compatibleCoins;
+
+  if (!ownerEntry && effectiveCompatibleCoins.length === 0 && txMatchesByKey.size === 0) {
     return { ok: false, error: "not_found" };
   }
 
-  let chain = (chainHint || "").trim().toLowerCase();
-  if (!chain || !WALLET_CODES.some((w) => w.chain === chain)) {
+  let chain = "";
+  if (
+    hint &&
+    WALLET_CODES.some((w) => w.chain === hint) &&
+    (matchedChains.includes(hint) || effectiveCompatibleCoins.some((c) => c.chain === hint))
+  ) {
+    chain = hint;
+  } else {
     if (matchedChains.includes("trc20")) chain = "trc20";
     else if (matchedChains.includes("eth")) chain = "eth";
     else if (matchedChains.length > 0) chain = matchedChains[0];
-    else if (compatibleCoins.some((c) => c.chain === "trc20")) chain = "trc20";
-    else if (compatibleCoins.some((c) => c.chain === "eth")) chain = "eth";
-    else if (compatibleCoins.length > 0) chain = compatibleCoins[0].chain;
+    else if (effectiveCompatibleCoins.some((c) => c.chain === "trc20")) chain = "trc20";
+    else if (effectiveCompatibleCoins.some((c) => c.chain === "eth")) chain = "eth";
+    else if (effectiveCompatibleCoins.length > 0) chain = effectiveCompatibleCoins[0].chain;
     else {
       const firstTx = Array.from(txMatchesByKey.values())[0];
       const firstCoin = firstTx ? (COIN_BY_ID[firstTx.coinId] ?? getCoin(firstTx.symbol)) : undefined;
@@ -1047,8 +1160,8 @@ export async function lookupExplorerEntity(
 
   const coinsOnAddress = ownerEntry
     ? COINS.filter((c) => sameAddress(ownerEntry.wallet.addresses?.[c.chain] || "", q))
-    : compatibleCoins.length > 0
-      ? compatibleCoins
+    : effectiveCompatibleCoins.length > 0
+      ? effectiveCompatibleCoins
       : COINS.filter((c) => c.chain === chain);
 
   const holdingsMap = new Map<string, number>(
@@ -1087,7 +1200,7 @@ export async function lookupExplorerEntity(
   for (const t of transactions) {
     if (firstSeenAt === null || t.timestamp < firstSeenAt) firstSeenAt = t.timestamp;
     if (lastSeenAt === null || t.timestamp > lastSeenAt) lastSeenAt = t.timestamp;
-    if (t.status === "failed") continue;
+    if (t.status !== "confirmed") continue;
     const sym = t.symbol || (COIN_BY_ID[t.coinId]?.symbol ?? "TOKEN");
     if (t.type === "receive" || t.type === "buy") {
       totalReceivedUsd += Number(t.usdValue) || 0;

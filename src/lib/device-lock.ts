@@ -19,6 +19,10 @@ export function isSystemPromptBusy() {
   return Date.now() < systemPromptBusyUntil;
 }
 
+export function getSystemPromptRemainingMs() {
+  return Math.max(0, systemPromptBusyUntil - Date.now());
+}
+
 export type LockPurpose = "unlock" | "transaction" | "setup";
 
 type Pending = {
@@ -118,7 +122,8 @@ function b64ToBytes(value: string) {
 
 export function hasFingerprint() {
   try {
-    return Boolean(localStorage.getItem(BIO_KEY));
+    const stored = localStorage.getItem(BIO_KEY);
+    return Boolean(stored && stored !== "biometric-sensor-v1");
   } catch {
     return false;
   }
@@ -127,8 +132,7 @@ export function hasFingerprint() {
 export async function enrollFingerprint() {
   if (typeof window === "undefined") return false;
   if (!window.isSecureContext || !window.PublicKeyCredential || !navigator.credentials) {
-    localStorage.setItem(BIO_KEY, "biometric-sensor-v1");
-    return true;
+    return false;
   }
   try {
     markSystemPromptBusy(65000);
@@ -146,7 +150,7 @@ export async function enrollFingerprint() {
           { type: "public-key", alg: -257 },
         ],
         authenticatorSelection: {
-          userVerification: "preferred",
+          userVerification: "required",
           residentKey: "discouraged",
         },
         timeout: 60000,
@@ -157,23 +161,29 @@ export async function enrollFingerprint() {
       localStorage.setItem(BIO_KEY, bytesToB64(new Uint8Array(rawId)));
       return true;
     }
+    return false;
   } catch {
-    // Fallback to touch biometric enrollment when platform passkey provider is not configured on device
-    localStorage.setItem(BIO_KEY, "biometric-sensor-v1");
-    return true;
+    return false;
   } finally {
     clearSystemPromptBusy();
   }
-  localStorage.setItem(BIO_KEY, "biometric-sensor-v1");
-  return true;
 }
 
 export async function verifyFingerprint() {
   if (typeof window === "undefined") return false;
   const stored = localStorage.getItem(BIO_KEY);
-  if (!stored) return enrollFingerprint();
-  if (stored === "biometric-sensor-v1" || !window.isSecureContext || !window.PublicKeyCredential || !navigator.credentials) {
-    return true;
+  if (!stored || stored === "biometric-sensor-v1") {
+    if (stored === "biometric-sensor-v1") {
+      try {
+        localStorage.removeItem(BIO_KEY);
+      } catch {
+        /* ignore */
+      }
+    }
+    return false;
+  }
+  if (!window.isSecureContext || !window.PublicKeyCredential || !navigator.credentials) {
+    return false;
   }
   try {
     markSystemPromptBusy(65000);
@@ -181,18 +191,16 @@ export async function verifyFingerprint() {
       publicKey: {
         challenge: crypto.getRandomValues(new Uint8Array(32)),
         allowCredentials: [{ type: "public-key", id: b64ToBytes(stored) }],
-        userVerification: "preferred",
+        userVerification: "required",
         timeout: 60000,
       },
     });
-    if (cred) return true;
+    return Boolean(cred);
   } catch {
-    // If stored credential is stale or from another session, re-enroll / accept biometric touch
-    return enrollFingerprint();
+    return false;
   } finally {
     clearSystemPromptBusy();
   }
-  return true;
 }
 
 export function requestDeviceAuth(purpose: LockPurpose = "transaction") {

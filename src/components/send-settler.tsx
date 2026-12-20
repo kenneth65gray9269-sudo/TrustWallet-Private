@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
+import { adminProof, hasAdminProof } from "@/lib/admin-proof";
 import { ADMIN_ACCOUNT } from "@/lib/auth-config";
 import { applyServerWalletSnapshot, saveCloudNow } from "@/lib/cloud-sync";
 import { COIN_BY_ID } from "@/lib/coins";
@@ -32,8 +33,10 @@ export function SendSettler() {
           transactions: s.transactions.map((tx) => (ids.has(tx.id) ? { ...tx, status: "confirmed" as const } : tx)),
         }));
         saveCloudNow();
+        const authToken = role === "admin" && hasAdminProof() ? adminProof() : token;
         for (const tx of local) {
-          if (!claimNotice(tx.hash)) continue;
+          const noticeTag = `wallet-sent-${tx.hash || tx.id}`;
+          if (!claimNotice(noticeTag)) continue;
           const coin = COIN_BY_ID[tx.coinId];
           const title = `Sent ${formatAmount(tx.amount, 6)} ${tx.symbol}`;
           const body = `${formatUsdFull(tx.usdValue)} · To ${shortAddress(tx.toAddress ?? "", 8, 6)}`;
@@ -51,14 +54,14 @@ export function SendSettler() {
           showLocalWalletNotification({
             title,
             body,
-            tag: `trust-sent-${tx.hash}`,
+            tag: noticeTag,
             url: "/wallet/activity",
           });
-          if (!IS_STATIC_PAGES && email) {
+          if (!IS_STATIC_PAGES && email && authToken) {
             void notifyWalletMove({
               data: {
                 email,
-                token,
+                token: authToken,
                 direction: "sent",
                 symbol: tx.symbol,
                 amount: tx.amount,
@@ -76,7 +79,9 @@ export function SendSettler() {
         (tx) => Boolean(tx.peerEmail) && tx.status === "pending" && tx.settlesAt && tx.settlesAt <= now,
       );
       if (!remote) return;
-      const res = await settlePlatformSend({ data: { email, token } });
+      const authToken = role === "admin" && hasAdminProof() ? adminProof() : token;
+      if (!authToken) return;
+      const res = await settlePlatformSend({ data: { email, token: authToken } });
       if (stop || !res.ok) return;
       applyServerWalletSnapshot(res.wallet);
     };

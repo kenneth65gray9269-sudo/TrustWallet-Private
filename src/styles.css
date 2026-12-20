@@ -6,25 +6,25 @@
   --font-display: "Sora", "Manrope", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  --color-background: #07080a;
+  --color-background: #0e0f14;
   --color-foreground: #f4f6f8;
-  --color-card: #111318;
-  --color-card-elevated: #181b22;
+  --color-card: #171923;
+  --color-card-elevated: #1f2230;
   --color-muted: #8b93a7;
   --color-muted-foreground: #8b93a7;
   --color-border: rgb(244 246 248 / 0.1);
   --color-border-strong: rgb(244 246 248 / 0.18);
-  --color-primary: #2e6bff;
+  --color-primary: #4844f4;
   --color-primary-fg: #f4f6f8;
-  --color-primary-hover: #1f5af0;
-  --color-ring: #2e6bff;
-  --color-success: #3dcf8e;
+  --color-primary-hover: #5b57f5;
+  --color-ring: #5b57f5;
+  --color-success: #28c780;
   --color-danger: #ff5c4d;
   --color-warning: #e8b849;
   --color-promo: #46641c;
   --color-promo-fg: #dff56b;
-  --color-input: #0c0e12;
-  --color-accent-soft: rgb(46 107 255 / 0.14);
+  --color-input: #11131b;
+  --color-accent-soft: rgb(72 68 244 / 0.16);
 
   --radius-xs: 4px;
   --radius-sm: 8px;

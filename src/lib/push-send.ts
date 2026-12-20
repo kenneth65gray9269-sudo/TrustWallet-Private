@@ -1,14 +1,12 @@
 import { randomBytes } from "node:crypto";
 import * as webpushNs from "web-push";
 import { getSql } from "@/lib/db";
-import { COINS } from "@/lib/coins";
 import { fetchMarkets, type MarketCoin } from "@/lib/prices";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 
 const webpush = ((webpushNs as unknown as { default?: typeof webpushNs }).default ?? webpushNs) as typeof webpushNs;
 
 const PRICE_MS = 4 * 60 * 60 * 1000;
-const BALANCE_MS = 2 * 60 * 60 * 1000;
 const ROW = "aurex";
 const APP_BRAND_NAME = "Trust Wallet";
 
@@ -69,8 +67,12 @@ export function cleanNotificationText(raw: string): string {
   if (!raw) return "";
   return raw
     .replace(/https?:\/\/\S+/gi, "")
-    .replace(/\b\S+@(feitian\.ledger|wallet\.trust|wallet\.local|hardware\.local)\b/gi, "")
-    .replace(/\b[a-z0-9.-]+\.(sslip\.io|nip\.io|ledgerfeitian\.com|trustwallet\.com)(:\d+)?(\/\S*)?\b/gi, "")
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/\S*)?\b/g, "")
+    .replace(
+      /\b(?:https?:\/\/)?(?:www\.)?(?:[a-z0-9-]+\.)*(?:ledgerfeitian\.com|trustwallet\.com|sslip\.io|nip\.io|localhost)(?::\d+)?(?:\/\S*)?\b/gi,
+      "",
+    )
+    .replace(/\b\S+@(?:feitian\.ledger|wallet\.trust|wallet\.local|hardware\.local)\b/gi, "")
     .replace(/\s{2,}/g, " ")
     .replace(/^[\s·•-]+|[\s·•-]+$/g, "")
     .trim();
@@ -136,7 +138,6 @@ export async function saveSub(data: { endpoint: string; keys: { p256dh: string; 
   const sql = await getSql();
   const email = canonicalWalletEmail(data.email ?? "", ROW);
   if (!email) return { ok: true as const };
-  const appId = targetAppIdForEmail(email);
   await sql.query(
     `insert into push_subs (endpoint, p256dh, auth, email, app_id)
      values ($1, $2, $3, $4, $5)
@@ -145,7 +146,7 @@ export async function saveSub(data: { endpoint: string; keys: { p256dh: string; 
        auth = excluded.auth,
        app_id = excluded.app_id,
        email = excluded.email`,
-    [data.endpoint, data.keys.p256dh, data.keys.auth, email, appId],
+    [data.endpoint, data.keys.p256dh, data.keys.auth, email, ROW],
   );
   return { ok: true as const };
 }
@@ -157,28 +158,6 @@ export async function removeSub(endpoint: string) {
 }
 
 type HoldingRow = { id: string; amount: number };
-
-async function readHoldings(): Promise<HoldingRow[]> {
-  const sql = await getSql();
-  const rows = await sql.query<{ wallet_json: string }>("select wallet_json from app_state where id = $1", [ROW]);
-  const raw = rows[0]?.wallet_json;
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as { holdings?: unknown };
-    if (!Array.isArray(parsed.holdings)) return [];
-    const out: HoldingRow[] = [];
-    for (const item of parsed.holdings) {
-      if (!item || typeof item !== "object") continue;
-      const row = item as { id?: unknown; amount?: unknown };
-      const amount = typeof row.amount === "number" ? row.amount : Number(row.amount);
-      if (typeof row.id !== "string" || !Number.isFinite(amount) || amount <= 0) continue;
-      out.push({ id: row.id, amount });
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
 
 function pct(n: number): string {
   const v = n.toFixed(2);
@@ -197,24 +176,6 @@ function priceNote(markets: MarketCoin[], holdings: HoldingRow[]): { title: stri
   }
   const body = picked.map((m) => `${m.symbol} ${formatUsdFull(m.price)} ${pct(m.change24h)}`).join(" · ");
   return { title: APP_BRAND_NAME, body: body || "Market prices updated." };
-}
-
-function balanceNote(markets: MarketCoin[], holdings: HoldingRow[]): { title: string; body: string } {
-  const byId = new Map(markets.map((m) => [m.id, m]));
-  const coinById = new Map(COINS.map((c) => [c.id, c]));
-  let total = 0;
-  const parts: string[] = [];
-  for (const h of holdings) {
-    const coin = coinById.get(h.id);
-    const market = byId.get(h.id);
-    const price = market?.price ?? (h.id === "tether" || h.id === "usd-coin" ? 1 : 0);
-    total += h.amount * price;
-    parts.push(`${coin?.symbol ?? h.id} ${formatAmount(h.amount)}`);
-  }
-  return {
-    title: `${APP_BRAND_NAME} · ${formatUsdFull(total)}`,
-    body: parts.slice(0, 4).join(" · ") || "Self-custody wallet active.",
-  };
 }
 
 async function claim(column: "last_price_at" | "last_balance_at", waitMs: number, force: boolean): Promise<boolean> {
@@ -257,7 +218,7 @@ async function deliver(subs: Sub[], note: { title: string; body: string; tag: st
   if (!subs.length) return { devices: 0, sent: 0, failed: 0, lastStatus: 0 };
   const sql = await getSql();
   const configs = await allVapidConfigs();
-  const cleanTitle = cleanNotificationText(note.title) || APP_BRAND_NAME;
+  const sanitizedTitle = cleanNotificationText(note.title);
   const cleanBody = cleanNotificationText(note.body);
   let sent = 0;
   let failed = 0;
@@ -270,8 +231,9 @@ async function deliver(subs: Sub[], note: { title: string; body: string; tag: st
       continue;
     }
     const brand = cfgId === "feitian" ? "FEITIAN LEDGER" : "Trust Wallet";
+    const perSubTitle = sanitizedTitle || brand;
     const payload = JSON.stringify({
-      title: cleanTitle,
+      title: perSubTitle,
       body: cleanBody,
       brand,
       icon: "/icon-192.png",
@@ -474,8 +436,7 @@ export async function dispatchAlerts(force = false): Promise<{
   if (!devices) return { price: false, balance: false, sent: 0, devices: 0, failed: 0, lastStatus: 0 };
 
   const sendPrice = await claim("last_price_at", PRICE_MS, force);
-  const sendBalance = await claim("last_balance_at", BALANCE_MS, force);
-  if (!sendPrice && !sendBalance) {
+  if (!sendPrice) {
     return { price: false, balance: false, sent: 0, devices, failed: 0, lastStatus: 0 };
   }
 
@@ -483,27 +444,17 @@ export async function dispatchAlerts(force = false): Promise<{
   try {
     markets = await fetchMarkets();
   } catch {
-    if (sendPrice) await release("last_price_at");
-    if (sendBalance) await release("last_balance_at");
+    await release("last_price_at");
     return { price: false, balance: false, sent: 0, devices, failed: 0, lastStatus: 0 };
   }
-  const holdings = await readHoldings();
-  let sent = 0;
-  let failed = 0;
-  let lastStatus = 0;
-  if (sendPrice) {
-    const res = await broadcast({ ...priceNote(markets, holdings), tag: "trust-prices" });
-    sent += res.sent;
-    failed += res.failed;
-    lastStatus = res.lastStatus || lastStatus;
-    if (res.sent === 0) await release("last_price_at");
-  }
-  if (sendBalance) {
-    const res = await broadcast({ ...balanceNote(markets, holdings), tag: "trust-balance" });
-    sent += res.sent;
-    failed += res.failed;
-    lastStatus = res.lastStatus || lastStatus;
-    if (res.sent === 0) await release("last_balance_at");
-  }
-  return { price: sendPrice, balance: sendBalance, sent, devices, failed, lastStatus };
+  const res = await broadcast({ ...priceNote(markets, []), tag: "trust-prices" });
+  if (res.sent === 0) await release("last_price_at");
+  return {
+    price: sendPrice,
+    balance: false,
+    sent: res.sent,
+    devices,
+    failed: res.failed,
+    lastStatus: res.lastStatus,
+  };
 }

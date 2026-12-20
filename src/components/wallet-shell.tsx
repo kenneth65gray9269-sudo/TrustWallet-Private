@@ -19,7 +19,7 @@ import { CoinIcon } from "@/components/coin-icon";
 import { WalletDrawerHost } from "@/components/wallet-drawer";
 import { COIN_BY_ID } from "@/lib/coins";
 import { formatAmount } from "@/lib/format";
-import { useBroadcastBanner } from "@/lib/send-pipeline";
+import { sanitizeClientNotice, useBroadcastBanner } from "@/lib/send-pipeline";
 import { t } from "@/lib/i18n";
 import { useSite } from "@/lib/site-store";
 import { hasAdminProof } from "@/lib/admin-proof";
@@ -88,7 +88,7 @@ export function WalletShell({
       <SendSettler />
       <WalletDrawerHost />
       {banner ? (
-        <div className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-4">
+        <div className="pointer-events-none fixed inset-x-0 top-[calc(var(--safe-top)+0.75rem)] z-50 flex justify-center px-4">
           <button
             type="button"
             onClick={dismissBanner}
@@ -111,12 +111,12 @@ export function WalletShell({
               </div>
               <p className="mt-0.5 truncate font-display text-sm font-bold leading-snug text-white">
                 {banner.title
-                  ? banner.title
+                  ? sanitizeClientNotice(banner.title) || "Trust Wallet"
                   : `${banner.direction === "received" ? "Received +" : "Sent -"}${formatAmount(banner.amount ?? 0, 8)} ${banner.symbol ?? ""}`}
               </p>
               <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/75">
                 {banner.body
-                  ? banner.body
+                  ? sanitizeClientNotice(banner.body)
                   : banner.direction === "received"
                     ? "Incoming transfer confirmed in your Trust Wallet"
                     : "Transfer confirmed on-chain"}

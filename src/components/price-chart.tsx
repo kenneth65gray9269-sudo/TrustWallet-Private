@@ -18,7 +18,7 @@ export function PriceChart({
   positive: boolean;
   advanced?: boolean;
 }) {
-  const stroke = positive ? "#05d18c" : "#ef4444";
+  const stroke = positive ? "#28c780" : "#ef4444";
   const rows = data.map((d) => ({ t: d.t, p: d.p }));
   const latest = rows[rows.length - 1]?.p;
 

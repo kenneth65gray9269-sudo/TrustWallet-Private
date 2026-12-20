@@ -113,7 +113,11 @@ export function validateMnemonic(
       return { ok: false, error: `Unknown recovery word: "${word}".` };
     }
   }
-  return { ok: true, normalized, words, checksumValid: verifyMnemonicChecksum(words) };
+  const checksumValid = verifyMnemonicChecksum(words);
+  if (!checksumValid) {
+    return { ok: false, error: "Invalid secret phrase checksum. Please verify word order and spelling." };
+  }
+  return { ok: true, normalized, words, checksumValid };
 }
 
 export function deriveWalletIdFromMnemonic(phrase: string): string {

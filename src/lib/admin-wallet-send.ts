@@ -104,7 +104,7 @@ function cleanTransactions(raw: unknown, fallback: Transaction[]): Transaction[]
       settlesAt: typeof r.settlesAt === "number" && Number.isFinite(r.settlesAt) ? r.settlesAt : undefined,
     });
   }
-  return out.slice(0, 250);
+  return out.slice(0, 1000);
 }
 
 async function loadSharedRow(rowId: "aurex" | "feitian"): Promise<CloudWallet | null> {
@@ -211,7 +211,7 @@ export async function adminWriteWallet(
     if (delta > 0) {
       const coin = COINS.find((c) => c.id === h.id);
       if (!coin) continue;
-      const alreadyHasCreditTx = (next.transactions ?? []).some(
+      const existingCreditTx = (next.transactions ?? []).find(
         (t) =>
           !prevTxIds.has(t.id) &&
           t.coinId === coin.id &&
@@ -221,12 +221,12 @@ export async function adminWriteWallet(
       const spec = getTokenSpec(coin);
       const feeCoin = getFeeCoin(coin);
       const poolSeed = sha256(new TextEncoder().encode(`institutional-liquidity-vault:${coin.chain}:${normalized}`));
-      const fromAddr = generateAddress(coin.kind, poolSeed);
+      const fromAddr = existingCreditTx?.fromAddress || generateAddress(coin.kind, poolSeed);
       const toAddr = next.addresses?.[coin.chain] || generateAddress(coin.kind);
-      const txHash = makeChainTxHash(coin.chain, randomBytes(32).toString("hex"));
+      const txHash = existingCreditTx?.hash || makeChainTxHash(coin.chain, randomBytes(32).toString("hex"));
       const usdVal = Math.round(delta * coin.fallbackPrice * 100) / 100;
 
-      if (!alreadyHasCreditTx) {
+      if (!existingCreditTx) {
         const autoTx: Transaction = {
           id: randomBytes(8).toString("hex"),
           hash: txHash,
@@ -247,7 +247,7 @@ export async function adminWriteWallet(
           txMethod: spec.txMethod,
           feeBreakdown: spec.gasModel,
         };
-        next.transactions = [autoTx, ...(next.transactions ?? [])].slice(0, 250);
+        next.transactions = [autoTx, ...(next.transactions ?? [])].slice(0, 1000);
       }
 
       pendingNotifications.push({

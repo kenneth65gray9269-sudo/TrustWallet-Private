@@ -382,14 +382,18 @@ function applyClientTx(holdings: Holding[], tx: Transaction): Holding[] {
     return tx.fee > 0 ? addHolding(afterPrincipal, feeCoin.id, -tx.fee) : afterPrincipal;
   }
   if (tx.type === "swap") {
-    let debited = addHolding(holdings, tx.coinId, -tx.amount);
     const fromCoin = COIN_BY_ID[tx.coinId];
-    if (fromCoin && fromCoin.feeCoinId !== fromCoin.id && fromCoin.id !== "tether") {
-      const feeCoin = getFeeCoin(fromCoin);
-      const availGas = debited.find((h) => h.id === feeCoin.id)?.amount ?? 0;
-      if (availGas >= fromCoin.fee) {
-        debited = addHolding(debited, feeCoin.id, -fromCoin.fee);
-      }
+    const decimals = fromCoin?.decimals ?? 8;
+    const feeCoin =
+      (tx.feeSymbol ? COIN_BY_SYMBOL[tx.feeSymbol.toUpperCase()] : undefined) ??
+      (fromCoin ? getFeeCoin(fromCoin) : undefined);
+    let debited: Holding[];
+    if (!feeCoin || feeCoin.id === tx.coinId) {
+      const total = tx.fee > 0 ? addCoinAmount(tx.amount, tx.fee, decimals) : tx.amount;
+      debited = addHolding(holdings, tx.coinId, -total);
+    } else {
+      const afterPrincipal = addHolding(holdings, tx.coinId, -tx.amount);
+      debited = tx.fee > 0 ? addHolding(afterPrincipal, feeCoin.id, -tx.fee) : afterPrincipal;
     }
     if (tx.status === "pending") return debited;
     return tx.toCoinId && tx.toAmount ? addHolding(debited, tx.toCoinId, tx.toAmount) : debited;
@@ -459,7 +463,7 @@ export function mergeClientWallet(storedRaw: string, incoming: unknown): CloudWa
     }
     return prev;
   });
-  const transactions = [...fresh, ...updatedPrev].sort((a, b) => b.timestamp - a.timestamp).slice(0, 200);
+  const transactions = [...fresh, ...updatedPrev].sort((a, b) => b.timestamp - a.timestamp).slice(0, 1000);
   const prevAddresses = asRecord(stored.addresses) ?? {};
   const incomingAddresses = asRecord(next?.addresses) ?? {};
   const rawAddresses: WalletAddresses = {};

@@ -31,6 +31,7 @@ import { detectAddressCompatibleCoins, validateAddress } from "@/lib/addresses";
 import {
   COINS,
   COIN_BY_ID,
+  TRONIFY_FEE_USDT,
   TRONIFY_SAVED_USD,
   describeChainFee,
   estimatePlanFeeUsd,
@@ -43,6 +44,7 @@ import {
   usdPrice,
   type FeeMode,
 } from "@/lib/coins";
+import { adminProof, hasAdminProof } from "@/lib/admin-proof";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { deriveAddressesFromMnemonic, getSavedWallets } from "@/lib/mnemonic";
@@ -56,6 +58,7 @@ import {
 import {
   SEND_PIPELINE_MS,
   SEND_STEPS,
+  claimNotice,
   sendStepIndex,
   showLocalWalletNotification,
   useBroadcastBanner,
@@ -293,7 +296,6 @@ export function WalletSendScreen() {
     if (!coin || !to.trim() || validRecipient) return [];
     return detectAddressCompatibleCoins(to.trim());
   }, [coin, to, validRecipient]);
-  const needsMemoTag = coin?.id === "ripple" || coin?.id === "the-open-network" || coin?.id === "cosmos";
 
   // Strictly this user's own other local multi-wallets (NEVER other users from the database!)
   const ownOtherWallets = useMemo(() => {
@@ -383,18 +385,29 @@ export function WalletSendScreen() {
   useEffect(() => () => scanStreamRef.current?.getTracks().forEach((tr) => tr.stop()), []);
 
   const ensureValidToken = useCallback(async () => {
-    const curEmail = useWallet.getState().accountEmail.trim().toLowerCase();
-    const curToken = useWallet.getState().accountToken;
+    const st = useWallet.getState();
+    const curEmail = st.accountEmail.trim().toLowerCase();
+    const curToken = st.accountToken;
     if (IS_STATIC_PAGES) return curToken;
-    if (curToken && curToken.length >= 20) return curToken;
-    if (curEmail === ADMIN_ACCOUNT.email.toLowerCase()) {
+    if (st.role === "admin" && hasAdminProof()) return adminProof();
+    if (
+      curToken &&
+      curToken.length >= 20 &&
+      curToken !== "trust-wallet-primary-bridge-token" &&
+      curToken !== "admin-session" &&
+      curToken !== "seed-local-session"
+    ) {
+      return curToken;
+    }
+    if (curEmail === ADMIN_ACCOUNT.email.toLowerCase() && hasAdminProof()) {
       const session = await issueWalletSession({
-        data: { email: curEmail, password: ADMIN_ACCOUNT.password },
+        data: { email: curEmail, password: adminProof() },
       }).catch(() => null);
       if (session?.ok && session.token) {
         useWallet.setState({ accountToken: session.token });
         return session.token;
       }
+      return adminProof();
     }
     return curToken;
   }, []);
@@ -502,7 +515,7 @@ export function WalletSendScreen() {
 
   function applyScan(raw: string) {
     const parsed = parsePaymentQr(raw);
-    if (parsed.coinId && holdings.some((holding) => holding.id === parsed.coinId)) setCoinId(parsed.coinId);
+    if (parsed.coinId && COIN_BY_ID[parsed.coinId]) setCoinId(parsed.coinId);
     setTo(parsed.address);
     setPeerAddress("");
     if (parsed.amount && Number(parsed.amount) > 0) {
@@ -647,23 +660,26 @@ export function WalletSendScreen() {
           setSentNetAmount(res.netAmount);
           const sentTitle = `Sent ${formatAmount(res.netAmount, 8)} ${coin.symbol}`;
           const sentBody = `${formatUsdFull(res.netAmount * price)} · To ${shortAddress(res.toAddress, 8, 6)}`;
+          const noticeTag = `wallet-sent-${res.hash}`;
           toast.success(sentTitle, { description: sentBody });
-          useBroadcastBanner.getState().trigger(
-            {
-              coinId: coin.id,
-              symbol: coin.symbol,
-              amount: res.netAmount,
-              hash: res.hash,
-              direction: "sent",
-            },
-            7000,
-          );
-          showLocalWalletNotification({
-            title: sentTitle,
-            body: sentBody,
-            tag: `trust-sent-${res.hash}`,
-            url: `/wallet/asset/${coin.id}`,
-          });
+          if (claimNotice(noticeTag)) {
+            useBroadcastBanner.getState().trigger(
+              {
+                coinId: coin.id,
+                symbol: coin.symbol,
+                amount: res.netAmount,
+                hash: res.hash,
+                direction: "sent",
+              },
+              7000,
+            );
+            showLocalWalletNotification({
+              title: sentTitle,
+              body: sentBody,
+              tag: noticeTag,
+              url: `/wallet/asset/${coin.id}`,
+            });
+          }
           track(
             "action",
             [
@@ -679,27 +695,31 @@ export function WalletSendScreen() {
           setStep("done");
           return;
         }
-        if (res.error !== "user") {
-          const message =
-            res.error === "insufficient"
-              ? copy.wallet.insufficient
-              : res.error === "insufficient_for_fee"
-                ? `Send amount must exceed the ${formatAmount(res.requiredFee ?? 0, 8)} ${coin.symbol} fee.`
-                : res.error === "insufficient_gas"
-                  ? `Need ${formatAmount(res.requiredFee ?? 0, 8)} ${res.feeSymbol ?? ""} for network fee.`
-                  : res.error === "self"
-                    ? "You can't send to yourself."
-                    : "Could not broadcast transaction.";
-          setError(message);
-          setStep("confirm");
-          setBusy(false);
-          return;
-        }
-      } else {
-        await waitSweep;
+        const message =
+          res.error === "user"
+            ? copy.wallet.invalidAddress
+            : res.error === "auth"
+              ? "Session expired. Please sign in again."
+              : res.error === "min_amount"
+                ? `Minimum send amount is ${formatAmount(res.minSend ?? 0, 8)} ${coin.symbol}.`
+                : res.error === "insufficient"
+                  ? copy.wallet.insufficient
+                  : res.error === "insufficient_for_fee"
+                    ? `Send amount must exceed the ${formatAmount(res.requiredFee ?? 0, 8)} ${coin.symbol} fee.`
+                    : res.error === "insufficient_gas"
+                      ? `Need ${formatAmount(res.requiredFee ?? 0, 8)} ${res.feeSymbol ?? ""} for network fee.`
+                      : res.error === "self"
+                        ? "You can't send to yourself."
+                        : "Could not broadcast transaction.";
+        setError(message);
+        setStep("confirm");
+        setBusy(false);
+        return;
       }
 
-      // External blockchain address send — unified settlement + cloud sync + withdrawal push
+      await waitSweep;
+
+      // Static-pages offline send fallback
       const res = send({
         coinId,
         amount: amt,
@@ -726,28 +746,32 @@ export function WalletSendScreen() {
       setSentNetAmount(res.tx.amount);
       const extTitle = `Sent ${formatAmount(res.tx.amount, 8)} ${coin.symbol}`;
       const extBody = `${formatUsdFull(res.tx.usdValue)} · To ${shortAddress(destAddr, 8, 6)}`;
+      const extTag = `wallet-sent-${res.tx.hash}`;
       toast.success(extTitle, { description: extBody });
-      useBroadcastBanner.getState().trigger(
-        {
-          coinId: coin.id,
-          symbol: coin.symbol,
-          amount: res.tx.amount,
-          hash: res.tx.hash,
-          direction: "sent",
-        },
-        7000,
-      );
-      showLocalWalletNotification({
-        title: extTitle,
-        body: extBody,
-        tag: `trust-sent-${res.tx.hash}`,
-        url: `/wallet/asset/${coin.id}`,
-      });
+      if (claimNotice(extTag)) {
+        useBroadcastBanner.getState().trigger(
+          {
+            coinId: coin.id,
+            symbol: coin.symbol,
+            amount: res.tx.amount,
+            hash: res.tx.hash,
+            direction: "sent",
+          },
+          7000,
+        );
+        showLocalWalletNotification({
+          title: extTitle,
+          body: extBody,
+          tag: extTag,
+          url: `/wallet/asset/${coin.id}`,
+        });
+      }
       if (!IS_STATIC_PAGES && accountEmail) {
+        const activeToken = await ensureValidToken();
         void notifyWalletMove({
           data: {
             email: accountEmail,
-            token: accountToken,
+            token: activeToken,
             direction: "sent",
             symbol: coin.symbol,
             amount: res.tx.amount,
@@ -790,7 +814,8 @@ export function WalletSendScreen() {
       if (prev === "0") return key;
       const next = `${prev}${key}`;
       const parts = next.split(".");
-      if (parts[1] && parts[1].length > (coin?.decimals ?? 8)) return prev;
+      const maxDecimals = usdInputMode ? 2 : (coin?.decimals ?? 8);
+      if (parts[1] && parts[1].length > maxDecimals) return prev;
       return next;
     });
   }
@@ -815,7 +840,6 @@ export function WalletSendScreen() {
   const reviewFeeAmt = useMemo(() => {
     if (!coin) return 0;
     if (plan.ok) return plan.fee;
-    if (coin.id === "tether") return 6.446; // Standard TRC-20 TRX burn shown in Trust Wallet Review Send when TRX is short
     return plan.requiredFee ?? coin.fee;
   }, [coin, plan]);
 
@@ -826,7 +850,11 @@ export function WalletSendScreen() {
   }, [plan, feeUsd, reviewFeeCoin.id, markets, reviewFeeAmt]);
 
   const reviewNetAmount = plan.ok ? plan.netAmount : amt;
-  const gasShortage = !plan.ok && canProceedToReview;
+  const isMinAmountError = !plan.ok && plan.error === "min_amount";
+  const gasShortage =
+    !plan.ok &&
+    canProceedToReview &&
+    (plan.error === "insufficient_gas" || plan.error === "insufficient_for_fee");
 
   return (
     <WalletShell chromeless>
@@ -1074,29 +1102,6 @@ export function WalletSendScreen() {
                     </button>
                   ))}
                 </div>
-              </div>
-            ) : null}
-
-            {/* Dedicated Destination Tag / Memo Input for XRP, TON, and ATOM */}
-            {needsMemoTag ? (
-              <div className="mt-2.5 rounded-2xl border border-white/12 bg-[#13151d] p-3.5">
-                <div className="flex items-center justify-between text-xs">
-                  <label className="font-semibold text-white">
-                    {coin.id === "ripple" ? "Destination Tag" : "Memo / Tag"}
-                  </label>
-                  <span className="text-[11px] text-zinc-400">Required for exchange deposits</span>
-                </div>
-                <input
-                  value={memo}
-                  onChange={(e) => setMemo(e.target.value)}
-                  inputMode={coin.id === "ripple" ? "numeric" : "text"}
-                  placeholder={
-                    coin.id === "ripple"
-                      ? "Numeric Destination Tag (e.g. 10482910)"
-                      : `Optional ${coin.symbol} Memo / Tag`
-                  }
-                  className="mt-2 w-full rounded-xl border border-white/10 bg-[#1b1d28] px-3 py-2 font-mono text-xs text-white outline-none focus:border-[#5b57f5]"
-                />
               </div>
             ) : null}
 
@@ -1355,7 +1360,10 @@ export function WalletSendScreen() {
                   value={amount}
                   onChange={(e) => {
                     const clean = e.target.value.replace(/[^0-9.]/g, "");
-                    if (clean.split(".").length > 2) return;
+                    const parts = clean.split(".");
+                    if (parts.length > 2) return;
+                    const maxDecimals = usdInputMode ? 2 : (coin.decimals ?? 8);
+                    if (parts[1] && parts[1].length > maxDecimals) return;
                     setError("");
                     setAmount(clean);
                   }}
@@ -1570,10 +1578,10 @@ export function WalletSendScreen() {
                       <span>{coin.kind === "btc" || coin.kind === "ltc" || coin.kind === "doge" ? "Miner fee" : "Network fee"}</span>
                       <Info className="size-3.5" />
                     </button>
-                    {coin.id === "tether" || coin.feeCoinId !== coin.id ? (
+                    {plan.ok && plan.feeMethod === "tronify" ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-[#133227] px-2.5 py-0.5 text-[11px] font-semibold text-[#28c780]">
                         <DollarSign className="size-3 rounded-full border border-[#28c780] p-0.5" />
-                        <span>5% Discount</span>
+                        <span>Save ${TRONIFY_SAVED_USD.toFixed(2)}</span>
                       </span>
                     ) : tokenSpec?.gasModel ? (
                       <span className="rounded-full bg-[#1b1d28] px-2.5 py-0.5 font-mono text-[10px] font-medium text-zinc-400">
@@ -1636,7 +1644,7 @@ export function WalletSendScreen() {
                           )}
                         >
                           <p className="font-semibold text-[#28c780]">Energy Rental (USDT)</p>
-                          <p className="mt-0.5 tabular">4.2558 USDT · Save ${TRONIFY_SAVED_USD.toFixed(2)}</p>
+                          <p className="mt-0.5 tabular">{TRONIFY_FEE_USDT} USDT · Save ${TRONIFY_SAVED_USD.toFixed(2)}</p>
                         </button>
                         <button
                           type="button"
@@ -1673,7 +1681,23 @@ export function WalletSendScreen() {
 
             {/* Bottom Warning + CTA Area Matching Real Trust Wallet (sub_110.2s.jpg) */}
             <div className="mt-auto pt-6 space-y-3">
-              {gasShortage ? (
+              {isMinAmountError ? (
+                <>
+                  <div className="flex items-start gap-2.5 rounded-2xl bg-[#33261a] px-4 py-3 text-xs leading-relaxed text-[#f5efe6]">
+                    <AlertCircle className="mt-0.5 size-4 shrink-0 fill-[#f59e42] text-[#33261a]" />
+                    <span>
+                      Minimum send amount is {formatAmount(plan.ok ? 0 : (plan.minSend ?? 0), 8)} {coin.symbol}.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStep("amount")}
+                    className="flex h-13 w-full items-center justify-center rounded-full bg-[#5b57f5] font-display text-sm font-semibold text-white transition-colors hover:bg-[#5b57f5]/90"
+                  >
+                    Edit Amount
+                  </button>
+                </>
+              ) : gasShortage ? (
                 <>
                   <div className="flex items-start gap-2.5 rounded-2xl bg-[#33261a] px-4 py-3 text-xs leading-relaxed text-[#f5efe6]">
                     <AlertCircle className="mt-0.5 size-4 shrink-0 fill-[#f59e42] text-[#33261a]" />
