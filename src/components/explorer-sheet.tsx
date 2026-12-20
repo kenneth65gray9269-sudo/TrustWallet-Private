@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import {
   Activity,
   ArrowDownLeft,
@@ -31,7 +32,6 @@ import {
   sha256,
 } from "@/lib/addresses";
 import { COIN_BY_ID, COINS, TOKEN_EXTRA, getCoin, getFeeCoin, getTokenSpec, usdPrice } from "@/lib/coins";
-import { markSystemPromptBusy } from "@/lib/device-lock";
 import { deriveTxChainMeta } from "@/lib/explorer";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
@@ -541,6 +541,7 @@ export function ExplorerSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const navigate = useNavigate();
   const markets = useMarketMap();
   const holdings = useWallet((s) => s.holdings);
   const addresses = useWallet((s) => s.addresses);
@@ -1273,16 +1274,21 @@ export function ExplorerSheet({
               )}
 
               <div className="mt-3">
-                <a
-                  href={`/wallet/tx/${encodeURIComponent(addressLookup.address)}?chain=${encodeURIComponent(addressLookup.chain)}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={() => markSystemPromptBusy(4000)}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenChange(false);
+                    void navigate({
+                      to: "/wallet/tx/$hash",
+                      params: { hash: addressLookup.address },
+                      search: { chain: addressLookup.chain },
+                    });
+                  }}
                   className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#4844f4] font-display text-xs font-semibold text-white shadow-lg transition-colors hover:bg-[#5b57f5]"
                 >
                   <span>Open Full {addressLookup.chainName} Dedicated Blockchain Explorer</span>
                   <ExternalLink className="size-3.5" />
-                </a>
+                </button>
               </div>
             </div>
           </div>
@@ -1750,16 +1756,21 @@ export function ExplorerSheet({
               </div>
 
               <div className="mt-3">
-                <a
-                  href={`/wallet/tx/${encodeURIComponent(effectiveTx.hash || effectiveTx.id)}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={() => markSystemPromptBusy(4000)}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenChange(false);
+                    void navigate({
+                      to: "/wallet/tx/$hash",
+                      params: { hash: effectiveTx.hash || effectiveTx.id },
+                      search: { chain },
+                    });
+                  }}
                   className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#4844f4] font-display text-xs font-semibold text-white shadow-lg transition-colors hover:bg-[#5b57f5]"
                 >
                   <span>Open Full {telemetry.brandTitle} Dedicated Blockchain Explorer</span>
                   <ExternalLink className="size-3.5" />
-                </a>
+                </button>
               </div>
             </div>
           </div>

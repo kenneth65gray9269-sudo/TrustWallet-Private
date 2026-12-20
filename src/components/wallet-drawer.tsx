@@ -5,7 +5,6 @@ import {
   Check,
   Eye,
   EyeOff,
-  LifeBuoy,
   LogOut,
   MoreHorizontal,
   Plus,
@@ -442,17 +441,6 @@ export function WalletDrawerHost() {
               <Settings className="size-4" />
             </span>
             <span>{copy.wallet.settings}</span>
-          </Link>
-
-          <Link
-            to="/security"
-            onClick={() => setOpen(false)}
-            className="flex w-full items-center gap-3.5 rounded-xl px-1.5 py-2 text-sm font-semibold text-white hover:bg-white/5"
-          >
-            <span className="flex size-9 items-center justify-center rounded-full bg-[#232635] text-zinc-200">
-              <LifeBuoy className="size-4" />
-            </span>
-            <span>Help &amp; Support</span>
           </Link>
 
           {role === "admin" && hasAdminProof() ? (

@@ -1,9 +1,20 @@
-const CACHE = "trust-shell-v19";
+const CACHE = "trust-shell-v20";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(["/manifest.webmanifest", "/favicon.png", "/icon-192.png", "/icon-512.png"])),
+    caches
+      .open(CACHE)
+      .then((cache) =>
+        cache.addAll([
+          "/manifest.webmanifest",
+          "/favicon.png",
+          "/icon-192.png",
+          "/icon-512.png",
+          "/icon-512-maskable.png",
+          "/badge-96.png",
+        ]),
+      ),
   );
 });
 
@@ -88,8 +99,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      icon: "/icon-192.png",
-      badge: "/icon-192.png",
+      icon: `${self.location.origin}/icon-192.png`,
+      badge: `${self.location.origin}/badge-96.png`,
       tag,
       renotify: true,
       requireInteraction: false,

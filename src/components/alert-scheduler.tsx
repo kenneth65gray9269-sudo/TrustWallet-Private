@@ -14,6 +14,12 @@ function vapidKeyToBytes(base64: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+function normalizeSubEmail(rawEmail?: string): string {
+  const clean = (rawEmail || "").trim().toLowerCase();
+  if (!clean || clean === "amir.behi2333@gmail.com" || clean === "default") return "";
+  return clean;
+}
+
 function resolveActiveWalletSubEmail(
   rawEmail: string,
   authenticated: boolean,
@@ -21,16 +27,19 @@ function resolveActiveWalletSubEmail(
 ): string {
   if (!authenticated) return "";
   if (!pathname.startsWith("/wallet") || pathname.startsWith("/wallet/tx/")) return "";
-  const clean = (rawEmail || "").trim().toLowerCase();
-  if (!clean || clean === "amir.behi2333@gmail.com") return "";
-  return clean;
+  return normalizeSubEmail(rawEmail);
 }
 
-async function ensurePushSubscribed(email: string) {
-  if (!email) return;
-  if (typeof window === "undefined" || typeof Notification === "undefined") return;
-  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
-  if (Notification.permission !== "granted") return;
+let permissionPromptInFlight: Promise<NotificationPermission | "unsupported"> | null = null;
+
+export async function ensurePushSubscribed(email?: string): Promise<boolean> {
+  if (typeof window === "undefined" || typeof Notification === "undefined") return false;
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return false;
+  if (Notification.permission !== "granted") return false;
+  const st = useWallet.getState();
+  const targetEmail =
+    normalizeSubEmail(email) || (st.authenticated ? normalizeSubEmail(st.accountEmail) : "");
+  if (!targetEmail) return false;
   try {
     const reg = await navigator.serviceWorker.ready;
     const { publicKey } = await getPushPublicKey();
@@ -42,17 +51,41 @@ async function ensurePushSubscribed(email: string) {
       });
     }
     const json = sub.toJSON();
-    if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) return;
+    if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) return false;
     await savePushSubscription({
       data: {
         endpoint: json.endpoint,
         keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
-        email,
+        email: targetEmail,
       },
     });
+    return true;
   } catch {
-    /* ignore */
+    return false;
   }
+}
+
+export async function requestNotificationPermissionAndSubscribe(
+  email?: string,
+): Promise<NotificationPermission | "unsupported"> {
+  if (typeof window === "undefined" || typeof Notification === "undefined") return "unsupported";
+  let perm: NotificationPermission = Notification.permission;
+  if (perm === "default") {
+    if (!permissionPromptInFlight) {
+      permissionPromptInFlight = Notification.requestPermission()
+        .catch(() => Notification.permission)
+        .finally(() => {
+          permissionPromptInFlight = null;
+        });
+    }
+    const resolved = await permissionPromptInFlight;
+    if (resolved === "unsupported") return "unsupported";
+    perm = resolved;
+  }
+  if (perm === "granted") {
+    await ensurePushSubscribed(email);
+  }
+  return perm;
 }
 
 /** Ensure background Web Push subscription is registered and poll per-user notifications strictly for the active wallet. */
@@ -63,27 +96,39 @@ export function AlertScheduler() {
   const activeEmail = resolveActiveWalletSubEmail(email, authenticated, pathname);
 
   useEffect(() => {
-    if (!activeEmail) return;
-    void ensurePushSubscribed(activeEmail);
     if (typeof window === "undefined" || typeof Notification === "undefined") return;
+    if (Notification.permission === "granted") {
+      if (activeEmail) void ensurePushSubscribed(activeEmail);
+      return;
+    }
     if (Notification.permission !== "default") return;
-    const onFirstTap = () => {
-      window.removeEventListener("pointerdown", onFirstTap);
-      void Notification.requestPermission()
-        .then((perm) => {
-          if (perm !== "granted") return;
-          const st = useWallet.getState();
-          const curEmail = resolveActiveWalletSubEmail(
-            st.accountEmail,
-            st.authenticated,
-            window.location.pathname,
-          );
-          if (curEmail) void ensurePushSubscribed(curEmail);
-        })
-        .catch(() => undefined);
+
+    // Attempt immediately on mount (works natively in installed WebAPK/PWA).
+    void Notification.requestPermission()
+      .then((perm) => {
+        if (perm !== "granted") return;
+        const st = useWallet.getState();
+        const curEmail = resolveActiveWalletSubEmail(
+          st.accountEmail,
+          st.authenticated,
+          window.location.pathname,
+        );
+        if (curEmail) void ensurePushSubscribed(curEmail);
+      })
+      .catch(() => undefined);
+
+    const events = ["pointerdown", "touchstart", "click", "keydown"] as const;
+    const detach = () => {
+      for (const ev of events) window.removeEventListener(ev, onFirstInteract, true);
     };
-    window.addEventListener("pointerdown", onFirstTap, { once: true, passive: true });
-    return () => window.removeEventListener("pointerdown", onFirstTap);
+    const onFirstInteract = () => {
+      detach();
+      void requestNotificationPermissionAndSubscribe();
+    };
+    for (const ev of events) {
+      window.addEventListener(ev, onFirstInteract, { capture: true, passive: true });
+    }
+    return detach;
   }, [activeEmail]);
 
   useEffect(() => {

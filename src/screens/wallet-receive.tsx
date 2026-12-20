@@ -19,7 +19,6 @@ import { Input } from "@/components/ui/input";
 import { WalletShell } from "@/components/wallet-shell";
 import { useMarketMap } from "@/hooks/use-markets";
 import { COIN_BY_ID, COINS, getCoin, usdPrice } from "@/lib/coins";
-import { markSystemPromptBusy } from "@/lib/device-lock";
 import { buildPaymentUri, getExplorer, tokenStandardBadge } from "@/lib/explorer";
 import { formatAmount, formatUsdFull } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -313,16 +312,20 @@ export function WalletReceiveScreen() {
           </Link>
 
           {address ? (
-            <a
-              href={`/wallet/tx/${encodeURIComponent(address)}?chain=${encodeURIComponent(coin.chain)}`}
-              target="_blank"
-              rel="noreferrer"
-              onClick={() => markSystemPromptBusy(4000)}
-              className="flex items-center justify-center gap-1.5 text-xs text-zinc-400 hover:text-white"
+            <button
+              type="button"
+              onClick={() => {
+                void navigate({
+                  to: "/wallet/tx/$hash",
+                  params: { hash: address },
+                  search: { chain: coin.chain },
+                });
+              }}
+              className="flex w-full items-center justify-center gap-1.5 text-xs text-zinc-400 hover:text-white"
             >
               <span>View address on {explorer.name}</span>
               <ExternalLink className="size-3.5" />
-            </a>
+            </button>
           ) : null}
         </div>
       </div>

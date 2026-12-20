@@ -60,6 +60,11 @@ async function ensureSchema() {
     await sql
       .query("delete from push_subs where email is null or trim(email) = '' or lower(trim(email)) = 'default'")
       .catch(() => undefined);
+    await sql
+      .query(
+        "delete from wallet_notifications where body ilike '%Self-custody wallet active%' or body ilike '%Hardware vault active%'",
+      )
+      .catch(() => undefined);
   }
 }
 
@@ -76,6 +81,14 @@ export function cleanNotificationText(raw: string): string {
     .replace(/\s{2,}/g, " ")
     .replace(/^[\s·•-]+|[\s·•-]+$/g, "")
     .trim();
+}
+
+export function formatBrandedTitle(rawTitle: string, brand = APP_BRAND_NAME): string {
+  const clean = cleanNotificationText(rawTitle);
+  if (!clean || clean.toLowerCase() === brand.toLowerCase()) return brand;
+  if (brand === "FEITIAN LEDGER" && clean.toUpperCase().startsWith("FEITIAN")) return clean;
+  if (clean.toLowerCase().startsWith(brand.toLowerCase())) return clean;
+  return `${brand} · ${clean}`;
 }
 
 export function normalizeRootEmail(raw: string): string {
@@ -218,7 +231,6 @@ async function deliver(subs: Sub[], note: { title: string; body: string; tag: st
   if (!subs.length) return { devices: 0, sent: 0, failed: 0, lastStatus: 0 };
   const sql = await getSql();
   const configs = await allVapidConfigs();
-  const sanitizedTitle = cleanNotificationText(note.title);
   const cleanBody = cleanNotificationText(note.body);
   let sent = 0;
   let failed = 0;
@@ -231,13 +243,13 @@ async function deliver(subs: Sub[], note: { title: string; body: string; tag: st
       continue;
     }
     const brand = cfgId === "feitian" ? "FEITIAN LEDGER" : "Trust Wallet";
-    const perSubTitle = sanitizedTitle || brand;
+    const perSubTitle = formatBrandedTitle(note.title, brand);
     const payload = JSON.stringify({
       title: perSubTitle,
       body: cleanBody,
       brand,
       icon: "/icon-192.png",
-      badge: "/icon-192.png",
+      badge: "/badge-96.png",
       tag: note.tag,
       url: note.url || "/wallet/activity",
     });
@@ -294,7 +306,6 @@ async function enqueueWalletNotification(
 ) {
   await ensureSchema();
   const sql = await getSql();
-  const cleanTitle = cleanNotificationText(note.title) || APP_BRAND_NAME;
   const cleanBody = cleanNotificationText(note.body);
   const now = Date.now();
   const seen = new Set<string>();
@@ -307,12 +318,14 @@ async function enqueueWalletNotification(
     const key = `${appId}:${root}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    const brand = appId === "feitian" ? "FEITIAN LEDGER" : "Trust Wallet";
+    const brandedTitle = formatBrandedTitle(note.title, brand);
     const id = `${now}-${randomBytes(6).toString("hex")}`;
     await sql
       .query(
         `insert into wallet_notifications (id, wallet_email, app_id, title, body, tag, created_at, delivered)
          values ($1, $2, $3, $4, $5, $6, $7, false)`,
-        [id, root, appId, cleanTitle, cleanBody, note.tag, now],
+        [id, root, appId, brandedTitle, cleanBody, note.tag, now],
       )
       .catch(() => undefined);
   }

@@ -13,6 +13,7 @@ import {
 } from "@/lib/device-lock";
 import { BIP39_WORDS, generateMnemonic12, validateMnemonic } from "@/lib/mnemonic";
 import { useWallet } from "@/lib/store";
+import { requestNotificationPermissionAndSubscribe } from "@/components/alert-scheduler";
 
 type Step = "home" | "create" | "confirm" | "backup" | "verify_backup" | "import";
 
@@ -162,6 +163,8 @@ export function WelcomeScreen() {
         return;
       }
       markSessionUnlocked();
+      const connectedEmail = useWallet.getState().accountEmail;
+      void requestNotificationPermissionAndSubscribe(connectedEmail);
       void navigate({ to: "/wallet" });
     } catch {
       setImportError("Could not reach the server. Try again.");

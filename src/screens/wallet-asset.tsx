@@ -24,7 +24,6 @@ import { Button } from "@/components/ui/button";
 import { WalletShell } from "@/components/wallet-shell";
 import { useChart, useMarketMap } from "@/hooks/use-markets";
 import { TOKEN_EXTRA, getCoin, usdPrice } from "@/lib/coins";
-import { markSystemPromptBusy } from "@/lib/device-lock";
 import { tokenStandardBadge } from "@/lib/explorer";
 import {
   formatAmount,
@@ -552,15 +551,20 @@ export function WalletAssetScreen({ id }: { id: string }) {
                     {shortAddress(detailAddr, 6, 4)}
                     {copiedKey === "contract" ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5 text-muted" />}
                   </button>
-                  <a
-                    href={`/wallet/tx/${encodeURIComponent(detailAddr)}?chain=${encodeURIComponent(coin.chain)}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={() => markSystemPromptBusy(4000)}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigate({
+                        to: "/wallet/tx/$hash",
+                        params: { hash: detailAddr },
+                        search: { chain: coin.chain },
+                      });
+                    }}
                     className="text-muted hover:text-primary"
+                    aria-label={`View on ${coin.chainName} Explorer`}
                   >
                     <ExternalLink className="size-3.5" />
-                  </a>
+                  </button>
                 </dd>
               </div>
             ) : null}

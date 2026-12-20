@@ -1,23 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
   Activity,
   ArrowDownLeft,
   ArrowLeft,
   ArrowRight,
+  ArrowUpDown,
   ArrowUpRight,
   Check,
   CheckCircle2,
   Clock,
   Copy,
-  Cpu,
   FileText,
   Layers,
   Loader2,
   RefreshCw,
   Search,
   ShieldCheck,
-  Wallet,
   XCircle,
   Zap,
 } from "lucide-react";
@@ -318,25 +317,29 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
   },
 };
 
-const ALL_EXPLORER_CHAINS = [
-  "btc",
-  "trc20",
-  "trx",
-  "eth",
-  "bnb",
-  "sol",
-  "xrp",
-  "ltc",
-  "doge",
-  "ada",
-  "avax",
-  "pol",
-  "dot",
-  "atom",
-  "ton",
-  "near",
-  "sui",
-] as const;
+function formatIsoTimestamp(ts: number): string {
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} UTC`;
+}
+
+function formatRelativeAge(ts: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ${diffMin % 60}m ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}d ${diffHr % 24}h ago`;
+}
+
+function deriveCalldataHex(tx: Transaction, isTokenTransfer: boolean): string {
+  if (!isTokenTransfer) return "0x";
+  const recipientHex = bytesToHex(sha256(new TextEncoder().encode(tx.toAddress || tx.hash))).slice(0, 40);
+  const amountUnits = BigInt(Math.max(1, Math.round(tx.amount * 1_000_000))).toString(16).padStart(64, "0");
+  return `0xa9059cbb000000000000000000000000${recipientHex}${amountUnits}`;
+}
 
 function accentTextColor(hex: string): string {
   const clean = hex.replace("#", "");
@@ -656,13 +659,20 @@ function StandaloneMultiChainExplorerPage() {
       <header className={cn("sticky top-0 z-30 border-b backdrop-blur-xl", theme.headerBg)}>
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
-            <Link
-              to="/wallet/activity"
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof window !== "undefined" && window.history.length > 1) {
+                  window.history.back();
+                } else {
+                  void navigate({ to: "/wallet/activity" });
+                }
+              }}
               className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/12 bg-white/8 px-3 text-xs font-semibold text-white transition-colors hover:bg-white/15"
             >
               <ArrowLeft className="size-3.5" />
               <span>Wallet</span>
-            </Link>
+            </button>
 
             <div className="flex items-center gap-2.5">
               <div
@@ -717,121 +727,229 @@ function StandaloneMultiChainExplorerPage() {
 
         {/* LIVE MINED BLOCKS & MEMPOOL VISUAL STRIP (Unique Per-Chain Block Tape) */}
         <div className="border-t border-white/8 bg-black/35 px-4 py-2.5">
-          <div className="mx-auto flex max-w-6xl items-center gap-3 overflow-x-auto pb-1">
-            {/* Pending / Next Block Queue */}
-            <div className="flex shrink-0 items-center gap-2">
-              <div className="w-36 rounded-xl border border-dashed border-amber-400/40 bg-amber-500/10 p-2 text-[10px]">
-                <div className="flex items-center justify-between font-mono text-amber-300">
-                  <span className="font-bold">Next Block</span>
-                  <Zap className="size-3" />
-                </div>
-                <p className="mt-0.5 font-mono text-xs font-bold text-white">
-                  #{(focalBlockNum + 2).toLocaleString()}
-                </p>
-                <p className="mt-0.5 truncate font-mono text-[9px] text-zinc-400">
-                  Mempool Queue · {theme.feeUnitLabel}
-                </p>
-              </div>
-            </div>
-
-            <div className="h-10 w-px shrink-0 bg-white/15" />
-
-            {/* Confirmed Mined Blocks */}
-            {[1, 0, -1, -2].map((offset, idx) => {
-              const bNum = focalBlockNum + offset;
-              const isSelectedBlock = offset === 0 && !isViewingPendingTx;
-              const producer = theme.producers[Math.abs(bNum) % theme.producers.length];
-              const txCountInBlock = 140 + (Math.abs(bNum * 17) % 2100);
-              return (
+          {theme.architecture === "utxo" ? (
+            /* Authentic mempool.space / litecoinspace split Mempool |⇅| Mined Blocks tape */
+            <div className="mx-auto flex max-w-6xl items-center gap-2.5 overflow-x-auto pb-1">
+              {[
+                {
+                  eta:
+                    activeChain === "btc"
+                      ? "In ~20 min"
+                      : activeChain === "ltc"
+                        ? "In ~5 min"
+                        : activeChain === "doge"
+                          ? "In ~2 min"
+                          : "In ~40s",
+                  feeRate:
+                    activeChain === "btc"
+                      ? "~2 sat/vB"
+                      : activeChain === "ltc"
+                        ? "~1 lit/vB"
+                        : activeChain === "doge"
+                          ? "0.01 DOGE/kB"
+                          : "0.17 ADA",
+                  reward:
+                    activeChain === "btc"
+                      ? "3.18 BTC"
+                      : activeChain === "ltc"
+                        ? "6.28 LTC"
+                        : activeChain === "doge"
+                          ? "10,004 DOGE"
+                          : "Epoch 542",
+                  txs: 2_840 + (Math.abs(focalBlockNum * 11) % 900),
+                },
+                {
+                  eta:
+                    activeChain === "btc"
+                      ? "In ~10 min"
+                      : activeChain === "ltc"
+                        ? "In ~2.5 min"
+                        : activeChain === "doge"
+                          ? "In ~1 min"
+                          : "In ~20s",
+                  feeRate:
+                    activeChain === "btc"
+                      ? "~4 sat/vB"
+                      : activeChain === "ltc"
+                        ? "~2 lit/vB"
+                        : activeChain === "doge"
+                          ? "0.015 DOGE/kB"
+                          : "0.18 ADA",
+                  reward:
+                    activeChain === "btc"
+                      ? "3.24 BTC"
+                      : activeChain === "ltc"
+                        ? "6.31 LTC"
+                        : activeChain === "doge"
+                          ? "10,012 DOGE"
+                          : "Next Slot",
+                  txs: 3_120 + (Math.abs(focalBlockNum * 7) % 850),
+                },
+              ].map((q, qIdx) => (
                 <div
-                  key={bNum}
+                  key={`mempool-q-${qIdx}`}
                   className={cn(
-                    "w-44 shrink-0 rounded-xl border p-2 text-[10px] transition-all",
-                    isSelectedBlock
-                      ? "bg-white/12 shadow-lg"
-                      : "border-white/10 bg-white/5 opacity-85",
+                    "w-40 shrink-0 rounded-xl border border-dashed p-2 text-[10px]",
+                    isViewingPendingTx && qIdx === 1
+                      ? "border-amber-400 bg-amber-500/20 shadow-md"
+                      : "border-amber-400/35 bg-gradient-to-br from-amber-500/15 to-orange-600/10",
                   )}
-                  style={
-                    isSelectedBlock
-                      ? { borderColor: theme.accentHex, boxShadow: `0 0 20px ${theme.accentHex}28` }
-                      : undefined
-                  }
                 >
-                  <div className="flex items-center justify-between font-mono">
-                    <span className="font-bold" style={{ color: isSelectedBlock ? theme.accentHex : "#a1a1aa" }}>
-                      Block #{bNum.toLocaleString()}
-                    </span>
-                    {isSelectedBlock ? (
-                      <span
-                        className="rounded px-1 py-0.2 text-[8px] font-black uppercase"
-                        style={{ backgroundColor: theme.accentHex, color: accentFg }}
-                      >
-                        Included
+                  <div className="flex items-center justify-between font-mono text-amber-300">
+                    <span className="font-bold">{q.eta}</span>
+                    {isViewingPendingTx && qIdx === 1 ? (
+                      <span className="rounded bg-amber-400 px-1 py-0.2 text-[8px] font-black text-black uppercase">
+                        Queued
                       </span>
                     ) : (
-                      <span className="text-[9px] text-zinc-400">{idx * 2 + 1}m ago</span>
+                      <Zap className="size-3" />
                     )}
                   </div>
-                  <p className="mt-0.5 truncate font-mono text-[10px] font-semibold text-white">
-                    {producer}
-                  </p>
-                  <p className="mt-0.5 font-mono text-[9px] text-zinc-400">
-                    {txCountInBlock.toLocaleString()} txs · 100% Finalized
+                  <p className="mt-0.5 font-mono text-[11px] font-bold text-white">{q.feeRate}</p>
+                  <p className="mt-0.5 truncate font-mono text-[9px] text-zinc-300">
+                    {q.reward} · {q.txs.toLocaleString()} txs
                   </p>
                 </div>
-              );
-            })}
-          </div>
+              ))}
+
+              {/* Signature mempool.space Dashed Vertical Divider |⇅| */}
+              <div className="flex shrink-0 flex-col items-center justify-center gap-0.5 px-1 text-zinc-400">
+                <div className="h-3 border-l border-dashed border-white/35" />
+                <span className="flex size-5 items-center justify-center rounded-full border border-white/20 bg-white/8 text-[10px] text-white">
+                  <ArrowUpDown className="size-3" />
+                </span>
+                <div className="h-3 border-l border-dashed border-white/35" />
+              </div>
+
+              {/* Confirmed Mined Blocks */}
+              {[1, 0, -1, -2].map((offset, idx) => {
+                const bNum = focalBlockNum + offset;
+                const isSelectedBlock = offset === 0 && !isViewingPendingTx;
+                const producer = theme.producers[Math.abs(bNum) % theme.producers.length];
+                const txCountInBlock = 1_840 + (Math.abs(bNum * 19) % 2_100);
+                return (
+                  <div
+                    key={bNum}
+                    className={cn(
+                      "w-44 shrink-0 rounded-xl border p-2 text-[10px] transition-all",
+                      isSelectedBlock
+                        ? "bg-gradient-to-br from-[#2a214a] to-[#1a1834] shadow-lg"
+                        : "border-white/10 bg-[#151829]/90 opacity-90",
+                    )}
+                    style={
+                      isSelectedBlock
+                        ? { borderColor: theme.accentHex, boxShadow: `0 0 20px ${theme.accentHex}30` }
+                        : undefined
+                    }
+                  >
+                    <div className="flex items-center justify-between font-mono">
+                      <span className="font-bold" style={{ color: isSelectedBlock ? theme.accentHex : "#a78bfa" }}>
+                        #{bNum.toLocaleString()}
+                      </span>
+                      {isSelectedBlock ? (
+                        <span
+                          className="rounded px-1.5 py-0.2 text-[8px] font-black uppercase"
+                          style={{ backgroundColor: theme.accentHex, color: accentFg }}
+                        >
+                          Included
+                        </span>
+                      ) : (
+                        <span className="text-[9px] text-zinc-400">{(idx + 1) * 10}m ago</span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate font-mono text-[10px] font-semibold text-white">
+                      {producer}
+                    </p>
+                    <p className="mt-0.5 font-mono text-[9px] text-zinc-400">
+                      {txCountInBlock.toLocaleString()} txs · {activeChain === "btc" ? "3.15 BTC" : "Confirmed"}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="mx-auto flex max-w-6xl items-center gap-3 overflow-x-auto pb-1">
+              <div className="flex shrink-0 items-center gap-2">
+                <div className="w-36 rounded-xl border border-dashed border-amber-400/40 bg-amber-500/10 p-2 text-[10px]">
+                  <div className="flex items-center justify-between font-mono text-amber-300">
+                    <span className="font-bold">
+                      {activeChain === "sol"
+                        ? "Next Slot"
+                        : activeChain === "xrp"
+                          ? "Open Ledger"
+                          : activeChain === "sui"
+                            ? "Next Checkpoint"
+                            : "Next Block"}
+                    </span>
+                    <Zap className="size-3" />
+                  </div>
+                  <p className="mt-0.5 font-mono text-xs font-bold text-white">
+                    #{(focalBlockNum + 2).toLocaleString()}
+                  </p>
+                  <p className="mt-0.5 truncate font-mono text-[9px] text-zinc-400">
+                    {theme.feeUnitLabel}
+                  </p>
+                </div>
+              </div>
+
+              <div className="h-10 w-px shrink-0 bg-white/15" />
+
+              {[1, 0, -1, -2].map((offset, idx) => {
+                const bNum = focalBlockNum + offset;
+                const isSelectedBlock = offset === 0 && !isViewingPendingTx;
+                const producer = theme.producers[Math.abs(bNum) % theme.producers.length];
+                const txCountInBlock = 140 + (Math.abs(bNum * 17) % 2100);
+                const unitLabel =
+                  activeChain === "sol"
+                    ? "Slot"
+                    : activeChain === "xrp"
+                      ? "Ledger"
+                      : activeChain === "sui"
+                        ? "Checkpoint"
+                        : activeChain === "ton"
+                          ? "Seqno"
+                          : "Block";
+                return (
+                  <div
+                    key={bNum}
+                    className={cn(
+                      "w-44 shrink-0 rounded-xl border p-2 text-[10px] transition-all",
+                      isSelectedBlock ? "bg-white/12 shadow-lg" : "border-white/10 bg-white/5 opacity-85",
+                    )}
+                    style={
+                      isSelectedBlock
+                        ? { borderColor: theme.accentHex, boxShadow: `0 0 20px ${theme.accentHex}28` }
+                        : undefined
+                    }
+                  >
+                    <div className="flex items-center justify-between font-mono">
+                      <span className="font-bold" style={{ color: isSelectedBlock ? theme.accentHex : "#a1a1aa" }}>
+                        {unitLabel} #{bNum.toLocaleString()}
+                      </span>
+                      {isSelectedBlock ? (
+                        <span
+                          className="rounded px-1 py-0.2 text-[8px] font-black uppercase"
+                          style={{ backgroundColor: theme.accentHex, color: accentFg }}
+                        >
+                          Included
+                        </span>
+                      ) : (
+                        <span className="text-[9px] text-zinc-400">{idx * 2 + 1}m ago</span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate font-mono text-[10px] font-semibold text-white">{producer}</p>
+                    <p className="mt-0.5 font-mono text-[9px] text-zinc-400">
+                      {txCountInBlock.toLocaleString()} txs · Finalized
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-6xl space-y-5 px-4 py-6 pb-16">
-        {/* Quick Chain / Address Switcher Bar */}
-        {Object.keys(localAddresses).length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/10 bg-black/35 p-3 text-[11px]">
-            <span className="me-1 font-mono text-[10px] font-bold text-zinc-400 uppercase">
-              Inspect Wallet Chain Address:
-            </span>
-            {ALL_EXPLORER_CHAINS.map((ch) => {
-              const addr = localAddresses[ch];
-              if (!addr) return null;
-              const isCurrent =
-                activeQuery.toLowerCase() === addr.toLowerCase() && activeChain === ch;
-              const chTheme = getChainExplorerTheme(ch);
-              return (
-                <button
-                  key={ch}
-                  type="button"
-                  onClick={() => openQuery(addr, ch)}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 font-mono text-[10px] transition-all",
-                    isCurrent
-                      ? "font-bold text-white shadow-md"
-                      : "border-white/10 bg-white/5 text-zinc-300 hover:border-white/30 hover:text-white",
-                  )}
-                  style={
-                    isCurrent
-                      ? {
-                          borderColor: chTheme.accentHex,
-                          backgroundColor: `${chTheme.accentHex}25`,
-                        }
-                      : undefined
-                  }
-                >
-                  <span
-                    className="size-2 rounded-full"
-                    style={{ backgroundColor: chTheme.accentHex }}
-                  />
-                  <span className="font-bold text-white uppercase">
-                    {ch === "trc20" ? "USDT-TRC20" : ch}
-                  </span>
-                  <span className="text-zinc-400">{shortAddress(addr, 4, 4)}</span>
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
-
         {!effectiveResult.ok ? (
           <div className="rounded-3xl border border-white/12 bg-[#121622] p-10 text-center text-sm text-zinc-300 shadow-2xl">
             <FileText className="mx-auto size-10 text-zinc-400" />
@@ -883,10 +1001,21 @@ function TxDetailView({
   onCopy: (key: string, val: string) => Promise<void>;
   onSelectQuery: (q: string, chain?: string) => void;
 }) {
+  const markets = useMarketMap();
+  const [evmTab, setEvmTab] = useState<"overview" | "logs" | "state">("overview");
   const coin = COIN_BY_ID[tx.coinId] ?? getCoin(tx.symbol) ?? COINS[0];
   const spec = getTokenSpec(coin);
   const chain = coin.chain;
   const feeSymbol = tx.feeSymbol || getFeeCoin(coin).symbol;
+  const feeCoin = getCoin(feeSymbol) ?? getFeeCoin(coin);
+  const feeUsd =
+    tx.fee === 0
+      ? 0
+      : feeSymbol === "USD" || feeSymbol === "USDT" || feeSymbol === "USDC"
+        ? tx.fee
+        : tx.fee * usdPrice(feeCoin.id, markets[feeCoin.id]?.price);
+  const liveCoinPx = usdPrice(coin.id, markets[coin.id]?.price);
+  const displayUsd = tx.usdValue > 0 ? tx.usdValue : tx.amount * liveCoinPx;
   const meta = deriveTxChainMeta(tx.hash || tx.id, tx.timestamp, chain, tx.status);
   const blockHash = deriveBlockHash(tx.hash || tx.id, meta.blockNumber, chain);
   const contractAddress = tx.contractAddress || spec.contractAddress;
@@ -894,491 +1023,1062 @@ function TxDetailView({
   const accentFg = accentTextColor(theme.accentHex);
   const isPending = tx.status === "pending";
   const isFailed = tx.status === "failed";
+  const isoTime = formatIsoTimestamp(tx.timestamp);
+  const relAge = formatRelativeAge(tx.timestamp);
+  const isTokenTransfer = Boolean(contractAddress) && coin.feeCoinId !== coin.id;
+  const calldataHex = deriveCalldataHex(tx, isTokenTransfer);
+  const txPositionInBlock = 4 + (Math.abs((meta.blockNumber ?? 19) * 7 + meta.nonce) % 140);
 
-  return (
-    <div className="space-y-5">
-      {/* Main Transaction Telemetry Card */}
-      <div className="space-y-5 rounded-3xl border border-white/12 bg-[#111521]/95 p-5 text-white shadow-2xl">
-        {/* Chain Header Banner */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
-          <div className="flex items-start gap-3.5">
-            <CoinIcon id={coin.id} symbol={coin.symbol} size={44} />
-            <div>
+  const CopyBtn = ({ id, value, title }: { id: string; value: string; title?: string }) => (
+    <button
+      type="button"
+      onClick={() => void onCopy(id, value)}
+      className="inline-flex shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-300 transition-colors hover:bg-white/12 hover:text-white"
+      title={title ?? "Copy"}
+    >
+      {copiedKey === id ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
+    </button>
+  );
+
+  /* =========================================================================
+   * 1. UTXO MAINNETS (mempool.space / litecoinspace.org / Dogechain / Cardanoscan)
+   * ========================================================================= */
+  const renderUtxoLayout = () => {
+    const vsize = meta.vsize ?? 141;
+    const weight = meta.weight ?? 564;
+    const rawBytes = Math.round(vsize * 1.57);
+    const feeSats = Math.max(1, Math.round(tx.fee * 1e8));
+    const satPerVb = Math.max(1, Math.round((feeSats / Math.max(1, vsize)) * 10) / 10);
+    const feePrimaryLabel =
+      chain === "btc"
+        ? `${feeSats.toLocaleString()} sat (${formatAmount(tx.fee, 8)} BTC)`
+        : chain === "ltc"
+          ? `${feeSats.toLocaleString()} litoshis (${formatAmount(tx.fee, 8)} LTC)`
+          : `${formatAmount(tx.fee, 6)} ${feeSymbol}`;
+    const feeRateLabel =
+      chain === "btc"
+        ? `${satPerVb} sat/vB`
+        : chain === "ltc"
+          ? `${Math.max(1, Math.round(satPerVb / 2))} lit/vB`
+          : chain === "doge"
+            ? `${formatAmount(tx.fee, 4)} DOGE/kB`
+            : `${formatAmount(tx.fee, 4)} ADA (Min-UTXO)`;
+    const inputTotal = tx.amount + tx.fee;
+
+    return (
+      <div className="space-y-4">
+        {/* mempool.space Transaction Header */}
+        <div className="rounded-3xl border border-white/12 bg-[#141726]/95 p-5 shadow-2xl">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-4">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className="rounded-md px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase"
-                  style={{
-                    backgroundColor: `${theme.accentHex}22`,
-                    color: theme.accentHex,
-                    border: `1px solid ${theme.accentHex}44`,
-                  }}
-                >
+                <h1 className="font-display text-lg font-bold text-white sm:text-xl">Transaction</h1>
+                <span className="rounded-md bg-white/8 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
                   {theme.networkTitle}
                 </span>
-                <span className="rounded-md border border-white/12 bg-white/6 px-2 py-0.5 font-mono text-[10px] text-zinc-200">
-                  {tx.tokenStandard || spec.badge}
-                </span>
               </div>
-              <h1 className="mt-1.5 font-display text-xl font-bold sm:text-2xl">
-                {tx.type === "send"
-                  ? `Transfer ${formatAmount(tx.amount, 8)} ${tx.symbol}`
-                  : tx.type === "receive"
-                    ? `Received ${formatAmount(tx.amount, 8)} ${tx.symbol}`
-                    : tx.type === "swap"
-                      ? `Swap ${formatAmount(tx.amount, 6)} ${tx.symbol} → ${formatAmount(tx.toAmount ?? 0, 6)} ${tx.toSymbol ?? ""}`
-                      : `${tx.type.toUpperCase()} ${formatAmount(tx.amount, 8)} ${tx.symbol}`}
-              </h1>
-              <p className="mt-0.5 font-mono text-xs text-zinc-400">
-                On-Chain Value: <span className="font-bold text-white">≈ {formatUsdFull(tx.usdValue)}</span> ·{" "}
-                {theme.consensusBadge}
-              </p>
+              <div className="mt-2 flex items-center gap-2">
+                <span className="font-mono text-xs break-all sm:text-sm" style={{ color: theme.accentHex }}>
+                  {tx.hash}
+                </span>
+                <CopyBtn id="hash" value={tx.hash} title="Copy TxID" />
+              </div>
             </div>
-          </div>
 
-          <div className="flex flex-col items-end gap-1.5">
             <span
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-bold",
-                tx.status === "pending"
+                "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 font-mono text-xs font-bold",
+                isPending
                   ? "border border-amber-400/40 bg-amber-500/15 text-amber-300"
-                  : tx.status === "failed"
+                  : isFailed
+                    ? "border border-rose-400/40 bg-rose-500/15 text-rose-300"
+                    : "border border-emerald-400/40 bg-emerald-500/20 text-emerald-300",
+              )}
+            >
+              {isPending ? (
+                <Clock className="size-3.5" />
+              ) : isFailed ? (
+                <XCircle className="size-3.5" />
+              ) : (
+                <CheckCircle2 className="size-3.5" />
+              )}
+              <span>
+                {isPending
+                  ? "Unconfirmed · In Mempool"
+                  : isFailed
+                    ? "Cancelled / Replaced"
+                    : `${(meta.confirmations ?? 12).toLocaleString()} confirmations`}
+              </span>
+            </span>
+          </div>
+
+          {/* 2-Column mempool.space Details Table */}
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            <dl className="divide-y divide-white/8 rounded-2xl border border-white/8 bg-[#0c0f1a] px-4 text-xs">
+              <div className="flex items-center justify-between gap-3 py-3">
+                <dt className="text-zinc-400">Timestamp</dt>
+                <dd className="text-right font-mono text-white">
+                  <span>{isoTime}</span>
+                  <span className="ms-2 text-zinc-400">({relAge})</span>
+                </dd>
+              </div>
+              <div className="flex items-start justify-between gap-3 py-3">
+                <dt className="shrink-0 text-zinc-400">Included in Block</dt>
+                <dd className="min-w-0 text-right font-mono">
+                  <p className="font-bold" style={{ color: theme.accentHex }}>
+                    {meta.blockNumber !== null ? `#${meta.blockNumber.toLocaleString()}` : "Unconfirmed (Mempool)"}
+                  </p>
+                  {meta.blockNumber !== null ? (
+                    <div className="mt-0.5 flex items-center justify-end gap-1.5 text-[10px] text-zinc-400">
+                      <span>{shortAddress(blockHash, 10, 8)}</span>
+                      <CopyBtn id="blockHash" value={blockHash} title="Copy Block Hash" />
+                    </div>
+                  ) : null}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <dt className="text-zinc-400">Features</dt>
+                <dd className="flex flex-wrap justify-end gap-1.5">
+                  {chain === "ada" ? (
+                    <>
+                      <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+                        eUTXO
+                      </span>
+                      <span className="rounded bg-sky-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-sky-300">
+                        Ouroboros
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      {(chain === "btc" || chain === "ltc") && (
+                        <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+                          SegWit
+                        </span>
+                      )}
+                      <span className="rounded bg-sky-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-sky-300">
+                        RBF
+                      </span>
+                      {chain === "btc" && (
+                        <span className="rounded bg-violet-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-violet-300">
+                          Taproot Ready
+                        </span>
+                      )}
+                    </>
+                  )}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <dt className="text-zinc-400">Audit</dt>
+                <dd className="flex items-center gap-1.5 font-mono text-emerald-300">
+                  <ShieldCheck className="size-3.5" />
+                  <span>Verified UTXO Proof · {producer}</span>
+                </dd>
+              </div>
+            </dl>
+
+            <dl className="divide-y divide-white/8 rounded-2xl border border-white/8 bg-[#0c0f1a] px-4 text-xs">
+              <div className="flex items-center justify-between gap-3 py-3">
+                <dt className="text-zinc-400">Fee</dt>
+                <dd className="text-right font-mono text-white">
+                  <span className="font-semibold">{feePrimaryLabel}</span>
+                  {feeUsd > 0 ? <span className="ms-1.5 text-emerald-400">({formatUsdFull(feeUsd)})</span> : null}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <dt className="text-zinc-400">Fee rate</dt>
+                <dd className="flex items-center gap-2 font-mono">
+                  <span className="font-bold text-white">{feeRateLabel}</span>
+                  <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                    Optimal
+                  </span>
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <dt className="text-zinc-400">Virtual size</dt>
+                <dd className="font-mono font-semibold text-white">{vsize} vB</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <dt className="text-zinc-400">Size / Weight</dt>
+                <dd className="font-mono text-zinc-200">
+                  {rawBytes} B / {weight} WU
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <dt className="text-zinc-400">Version / Locktime</dt>
+                <dd className="font-mono text-zinc-200">Version 2 · Locktime 0</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+
+        {/* mempool.space Signature Inputs & Outputs Flow Card */}
+        <div className="rounded-3xl border border-white/12 bg-[#141726]/95 p-5 shadow-2xl">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-base font-bold text-white">Inputs &amp; Outputs</h2>
+            <span className="font-mono text-xs text-zinc-400">
+              Total Output Value:{" "}
+              <strong className="text-white">
+                {formatAmount(tx.amount, 8)} {tx.symbol}
+              </strong>{" "}
+              ({formatUsdFull(displayUsd)})
+            </span>
+          </div>
+
+          <div className="grid items-stretch gap-3 lg:grid-cols-[1fr_auto_1fr]">
+            {/* Left Column: Inputs (1) */}
+            <div className="rounded-2xl border border-white/10 bg-[#0c0f1a] p-4">
+              <div className="mb-3 flex items-center justify-between border-b border-white/8 pb-2">
+                <span className="font-mono text-xs font-bold text-amber-300 uppercase">Inputs (1)</span>
+                <span className="rounded bg-white/8 px-2 py-0.5 font-mono text-[10px] text-zinc-300">
+                  {chain === "btc" || chain === "ltc" ? "Witness · P2WPKH" : "UTXO ScriptSig"}
+                </span>
+              </div>
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                    #0
+                  </span>
+                  <span className="font-mono font-bold text-white">
+                    {formatAmount(inputTotal, 8)} {tx.symbol}
+                  </span>
+                </div>
+                {tx.fromAddress ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onSelectQuery(tx.fromAddress!, chain)}
+                      className="font-mono text-[11px] break-all text-left text-sky-300 hover:underline"
+                    >
+                      {tx.fromAddress}
+                    </button>
+                    <CopyBtn id="from" value={tx.fromAddress} title="Copy Sender Address" />
+                  </div>
+                ) : (
+                  <p className="font-mono text-[11px] text-zinc-400">Coinbase / Previous UTXO Input</p>
+                )}
+                <p className="font-mono text-[10px] text-zinc-500">
+                  ScriptPubKey: {chain === "btc" || chain === "ltc" ? "V0_P2WPKH (Native SegWit)" : "P2PKH"} · Sequence 0xfffffffd (RBF)
+                </p>
+              </div>
+            </div>
+
+            {/* Center Flow Arrow */}
+            <div className="flex items-center justify-center py-1">
+              <span
+                className="flex size-10 items-center justify-center rounded-full border font-bold shadow-lg"
+                style={{
+                  borderColor: `${theme.accentHex}66`,
+                  backgroundColor: `${theme.accentHex}22`,
+                  color: theme.accentHex,
+                }}
+              >
+                <ArrowRight className="size-5 rotate-90 lg:rotate-0" />
+              </span>
+            </div>
+
+            {/* Right Column: Outputs (2) */}
+            <div className="space-y-2.5 rounded-2xl border border-white/10 bg-[#0c0f1a] p-4">
+              <div className="flex items-center justify-between border-b border-white/8 pb-2">
+                <span className="font-mono text-xs font-bold text-emerald-300 uppercase">Outputs (2)</span>
+                <span className="font-mono text-[10px] text-zinc-400">Recipient + Change / Fee</span>
+              </div>
+
+              {/* Output #0: Recipient */}
+              <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+                      #0
+                    </span>
+                    <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[9px] text-zinc-300">
+                      {chain === "btc" || chain === "ltc" ? "OP_0 OP_PUSHBYTES_20 · V0_P2WPKH" : "UTXO Output"}
+                    </span>
+                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-300">
+                      Unspent
+                    </span>
+                  </div>
+                  <span className="font-mono font-bold text-emerald-400">
+                    {formatAmount(tx.amount, 8)} {tx.symbol}
+                  </span>
+                </div>
+                {tx.toAddress ? (
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onSelectQuery(tx.toAddress!, chain)}
+                      className="font-mono text-[11px] break-all text-left text-sky-300 hover:underline"
+                    >
+                      {tx.toAddress}
+                    </button>
+                    <CopyBtn id="to" value={tx.toAddress} title="Copy Recipient Address" />
+                  </div>
+                ) : null}
+                <p className="mt-1 font-mono text-[10px] text-zinc-400">≈ {formatUsdFull(displayUsd)}</p>
+              </div>
+
+              {/* Output #1: Change & Miner Fee */}
+              <div className="rounded-xl border border-white/8 bg-white/[0.02] p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-zinc-300">
+                      #1
+                    </span>
+                    <span className="font-mono text-[11px] text-zinc-300">P2WPKH Change Output &amp; Miner Fee</span>
+                  </div>
+                  <span className="font-mono text-[11px] font-semibold text-zinc-200">
+                    Fee: {formatAmount(tx.fee, 8)} {feeSymbol}
+                  </span>
+                </div>
+                <p className="mt-1 font-mono text-[10px] text-zinc-500">
+                  Miner Reward Allocation · {producer} ({feeUsd > 0 ? formatUsdFull(feeUsd) : "Zero Fee"})
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  /* =========================================================================
+   * 2. TRON MAINNET (TRONSCAN · TRC-20 & TRX)
+   * ========================================================================= */
+  const renderTronLayout = () => {
+    const isTronify = feeSymbol === "USDT" || (tx.feeBreakdown ?? "").toLowerCase().includes("tronify");
+    const trcContract = contractAddress || "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
+    return (
+      <div className="space-y-4">
+        <div className="rounded-3xl border border-[#ff2b2b]/25 bg-[#150f14]/95 p-5 shadow-2xl">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+            <div className="flex items-center gap-3">
+              <CoinIcon id={coin.id} symbol={coin.symbol} size={40} />
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="font-display text-lg font-bold text-white">TRONSCAN · Transaction Overview</h1>
+                  <span className="rounded-md border border-[#ff2b2b]/40 bg-[#ff2b2b]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#ff6b6b]">
+                    {chain === "trc20" ? "TRC-20 SMART CONTRACT" : "NATIVE TRX"}
+                  </span>
+                </div>
+                <p className="mt-0.5 font-mono text-xs text-zinc-400">
+                  {formatAmount(tx.amount, 6)} {tx.symbol} (≈ {formatUsdFull(displayUsd)})
+                </p>
+              </div>
+            </div>
+
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 font-mono text-xs font-bold",
+                isPending
+                  ? "border border-amber-400/40 bg-amber-500/15 text-amber-300"
+                  : isFailed
                     ? "border border-rose-400/40 bg-rose-500/15 text-rose-300"
                     : "border border-emerald-400/40 bg-emerald-500/15 text-emerald-300",
               )}
             >
               {isPending ? (
-                <Clock className="size-4" />
+                <Clock className="size-3.5" />
               ) : isFailed ? (
-                <XCircle className="size-4" />
+                <XCircle className="size-3.5" />
               ) : (
-                <CheckCircle2 className="size-4" />
+                <CheckCircle2 className="size-3.5" />
               )}
               <span>
-                {isPending
-                  ? "Pending Mempool Inclusion"
-                  : isFailed
-                    ? "Reverted / Cancelled"
-                    : "Confirmed & Finalized"}
+                {isPending ? "PENDING" : isFailed ? "REVERTED" : "CONFIRMED"}
               </span>
             </span>
-            <span className="font-mono text-[11px] font-semibold" style={{ color: theme.accentHex }}>
-              {isFailed
-                ? "0 Block Confirmations · Reverted"
-                : isPending
-                  ? `${(meta.confirmations ?? 0).toLocaleString()} / ${spec.confirmations} Confirmations (Pending)`
-                  : `${(meta.confirmations ?? 19).toLocaleString()} Block Confirmations`}
-            </span>
-          </div>
-        </div>
-
-        {/* 6-Card Chain Telemetry Strip */}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
-            <p className="font-mono text-[10px] text-zinc-400 uppercase">Block Height</p>
-            <p className="mt-1 font-mono text-base font-bold" style={{ color: theme.accentHex }}>
-              {meta.blockNumber !== null ? `#${meta.blockNumber.toLocaleString()}` : "Mempool Pending"}
-            </p>
-            <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
-              {meta.blockNumber !== null ? (
-                <>
-                  {theme.producerLabel}: <span className="text-zinc-200">{producer}</span>
-                </>
-              ) : (
-                "Awaiting next block producer"
-              )}
-            </p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
-            <p className="font-mono text-[10px] text-zinc-400 uppercase">Timestamp (UTC)</p>
-            <p className="mt-1 font-mono text-xs font-bold text-white">
-              {new Date(tx.timestamp).toLocaleString()}
-            </p>
-            <p className="mt-0.5 truncate font-mono text-[10px] text-zinc-400">
-              {new Date(tx.timestamp).toUTCString()}
-            </p>
-          </div>
+          <dl className="mt-4 divide-y divide-white/8 rounded-2xl border border-white/10 bg-[#0d0a0e] px-4 text-xs">
+            <div className="flex flex-col justify-between gap-1.5 py-3.5 sm:flex-row sm:items-center">
+              <dt className="shrink-0 text-zinc-400">Transaction Hash</dt>
+              <dd className="flex items-center gap-2 font-mono break-all text-white">
+                <span>{tx.hash}</span>
+                <CopyBtn id="hash" value={tx.hash} />
+              </dd>
+            </div>
+            <div className="flex flex-col justify-between gap-1.5 py-3.5 sm:flex-row sm:items-center">
+              <dt className="shrink-0 text-zinc-400">Result</dt>
+              <dd
+                className={cn(
+                  "font-mono font-bold",
+                  isPending ? "text-amber-300" : isFailed ? "text-rose-400" : "text-emerald-400",
+                )}
+              >
+                {isPending
+                  ? "PENDING (Awaiting TVM Execution)"
+                  : isFailed
+                    ? "FAIL (contractRet = REVERT)"
+                    : "SUCCESS (contractRet = SUCCESS)"}
+              </dd>
+            </div>
+            <div className="flex flex-col justify-between gap-1.5 py-3.5 sm:flex-row sm:items-center">
+              <dt className="shrink-0 text-zinc-400">Status &amp; Block</dt>
+              <dd className="text-right font-mono">
+                <span className="font-bold text-white">
+                  {meta.blockNumber !== null ? `Block #${meta.blockNumber.toLocaleString()}` : "Mempool Pending"}
+                </span>
+                <span className="ms-2 text-zinc-400">
+                  ·{" "}
+                  {isPending
+                    ? "Awaiting SR Consensus"
+                    : isFailed
+                      ? "Reverted"
+                      : `Confirmed by ${meta.confirmedSRs ?? 19}+ Super Representatives (${producer})`}
+                </span>
+              </dd>
+            </div>
+            <div className="flex flex-col justify-between gap-1.5 py-3.5 sm:flex-row sm:items-center">
+              <dt className="shrink-0 text-zinc-400">Time (UTC)</dt>
+              <dd className="font-mono text-white">
+                {isoTime} <span className="text-zinc-400">({relAge})</span>
+              </dd>
+            </div>
+            {tx.fromAddress ? (
+              <div className="flex flex-col justify-between gap-1.5 py-3.5 sm:flex-row sm:items-center">
+                <dt className="shrink-0 text-zinc-400">Owner Address (From)</dt>
+                <dd className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onSelectQuery(tx.fromAddress!, chain)}
+                    className="font-mono break-all text-sky-300 hover:underline"
+                  >
+                    {tx.fromAddress}
+                  </button>
+                  <CopyBtn id="from" value={tx.fromAddress} />
+                </dd>
+              </div>
+            ) : null}
+            {tx.toAddress ? (
+              <div className="flex flex-col justify-between gap-1.5 py-3.5 sm:flex-row sm:items-center">
+                <dt className="shrink-0 text-zinc-400">
+                  {chain === "trc20" ? "Receiving / Contract Address (To)" : "Receiving Address (To)"}
+                </dt>
+                <dd className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onSelectQuery(tx.toAddress!, chain)}
+                    className="font-mono break-all text-sky-300 hover:underline"
+                  >
+                    {tx.toAddress}
+                  </button>
+                  <CopyBtn id="to" value={tx.toAddress} />
+                </dd>
+              </div>
+            ) : null}
+          </dl>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
-            <p className="font-mono text-[10px] text-zinc-400 uppercase">Network Fee Paid</p>
-            <p className="mt-1 font-mono text-sm font-bold text-white">
-              {formatAmount(tx.fee, 8)} {feeSymbol}
-            </p>
-            <p className="mt-0.5 truncate font-mono text-[10px] text-emerald-400">
-              {tx.feeBreakdown || spec.gasModel}
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
-            <p className="font-mono text-[10px] text-zinc-400 uppercase">Execution Method</p>
-            <p className="mt-1 truncate font-mono text-xs font-bold text-sky-300">
-              {tx.txMethod || spec.txMethod}
-            </p>
-            <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
-              Sequence / Nonce #{meta.nonce}
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
-            <p className="font-mono text-[10px] text-zinc-400 uppercase">
-              {theme.architecture === "utxo"
-                ? "Virtual Size & Weight"
-                : theme.architecture === "tron"
-                  ? "TVM Energy & Bandwidth"
-                  : "Gas / Compute Units"}
-            </p>
-            <p className="mt-1 font-mono text-xs font-bold text-white">
-              {theme.architecture === "utxo"
-                ? `${meta.vsize ?? 141} vB · ${meta.weight ?? 564} WU`
-                : theme.architecture === "tron"
-                  ? `${(meta.energy ?? 64285).toLocaleString()} Energy · ${meta.bandwidth ?? 345} BW`
-                  : `${(meta.gasUsed ?? 21000).toLocaleString()} / ${(meta.gasLimit ?? 65000).toLocaleString()} Gas`}
-            </p>
-            <p className="mt-0.5 font-mono text-[10px] text-zinc-400">{spec.avgBlockTime} target block time</p>
-          </div>
-
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
-            <p className="font-mono text-[10px] text-zinc-400 uppercase">Consensus Finality</p>
-            <p
-              className={cn(
-                "mt-1 font-mono text-xs font-bold",
-                isPending ? "text-amber-300" : isFailed ? "text-rose-400" : "text-emerald-400",
-              )}
-            >
-              {isPending
-                ? "Pending Inclusion (Unconfirmed)"
-                : isFailed
-                  ? "Reverted / Cancelled"
-                  : theme.architecture === "tron"
-                    ? `Confirmed by ${meta.confirmedSRs}/27 SRs`
-                    : "100% Irreversible Finality"}
-            </p>
-            <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
-              {isPending ? "In Mempool Queue" : isFailed ? "No State Mutation" : "State Root Verified"}
-            </p>
-          </div>
-        </div>
-
-        {/* Core Cryptographic Fields */}
-        <dl className="divide-y divide-white/8 rounded-2xl border border-white/10 bg-[#0b0e17] px-4 text-xs">
-          <div className="flex flex-col justify-between gap-1.5 py-3.5 sm:flex-row sm:items-start sm:gap-4">
-            <dt className="shrink-0 font-medium text-zinc-400">Transaction Hash (TxID)</dt>
-            <dd className="flex items-center gap-2 font-mono break-all text-white sm:text-right">
-              <span>{tx.hash}</span>
+          {/* Highlighted TRC-20 Token Transfer Box */}
+          <div className="mt-4 rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.06] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-[11px] font-bold text-emerald-300 uppercase">
+                {chain === "trc20" ? "TRC-20 Token Transfer" : "TRON TransferContract"}
+              </span>
+              {chain === "trc20" ? (
+                <div className="flex items-center gap-1.5 font-mono text-[10px] text-zinc-300">
+                  <span>Tether USD ({shortAddress(trcContract, 8, 6)})</span>
+                  <CopyBtn id="contract" value={trcContract} title="Copy TRC-20 Contract" />
+                </div>
+              ) : null}
+            </div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2 font-mono text-xs">
+              <span className="text-zinc-400">From</span>
               <button
                 type="button"
-                onClick={() => void onCopy("hash", tx.hash)}
-                className="shrink-0 rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-300 hover:text-white"
-                title="Copy Transaction Hash"
+                onClick={() => tx.fromAddress && onSelectQuery(tx.fromAddress, chain)}
+                className="text-sky-300 hover:underline"
               >
-                {copiedKey === "hash" ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
+                {shortAddress(tx.fromAddress || "", 10, 8)}
               </button>
-            </dd>
-          </div>
-
-          <div className="flex flex-col justify-between gap-1.5 py-3.5 sm:flex-row sm:items-start sm:gap-4">
-            <dt className="shrink-0 font-medium text-zinc-400">Block Header Hash</dt>
-            <dd className="flex items-center gap-2 font-mono break-all text-zinc-300 sm:text-right">
-              <span>{blockHash}</span>
-              {meta.blockNumber !== null ? (
-                <button
-                  type="button"
-                  onClick={() => void onCopy("blockHash", blockHash)}
-                  className="shrink-0 rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-300 hover:text-white"
-                  title="Copy Block Hash"
-                >
-                  {copiedKey === "blockHash" ? (
-                    <Check className="size-3.5 text-emerald-400" />
-                  ) : (
-                    <Copy className="size-3.5" />
-                  )}
-                </button>
-              ) : null}
-            </dd>
-          </div>
-
-          {tx.fromAddress ? (
-            <div className="flex flex-col justify-between gap-2 py-3.5 sm:flex-row sm:items-center">
-              <dt className="shrink-0 font-medium text-zinc-400">Sender Address (From)</dt>
-              <dd className="flex flex-wrap items-center gap-2 sm:justify-end">
-                <button
-                  type="button"
-                  onClick={() => onSelectQuery(tx.fromAddress!, chain)}
-                  className="font-mono text-xs break-all text-sky-300 underline decoration-sky-500/40 underline-offset-4 hover:text-white"
-                  title="Click to inspect full historical ledger of this wallet address"
-                >
-                  {tx.fromAddress}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onCopy("from", tx.fromAddress!)}
-                  className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-300 hover:text-white"
-                >
-                  {copiedKey === "from" ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectQuery(tx.fromAddress!, chain)}
-                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold transition-opacity hover:opacity-90"
-                  style={{ backgroundColor: theme.accentHex, color: accentFg }}
-                >
-                  <Wallet className="size-3" />
-                  <span>Inspect Address History →</span>
-                </button>
-              </dd>
-            </div>
-          ) : null}
-
-          {tx.toAddress ? (
-            <div className="flex flex-col justify-between gap-2 py-3.5 sm:flex-row sm:items-center">
-              <dt className="shrink-0 font-medium text-zinc-400">Recipient Address (To)</dt>
-              <dd className="flex flex-wrap items-center gap-2 sm:justify-end">
-                <button
-                  type="button"
-                  onClick={() => onSelectQuery(tx.toAddress!, chain)}
-                  className="font-mono text-xs break-all text-sky-300 underline decoration-sky-500/40 underline-offset-4 hover:text-white"
-                  title="Click to inspect full historical ledger of this wallet address"
-                >
-                  {tx.toAddress}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onCopy("to", tx.toAddress!)}
-                  className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-300 hover:text-white"
-                >
-                  {copiedKey === "to" ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectQuery(tx.toAddress!, chain)}
-                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold transition-opacity hover:opacity-90"
-                  style={{ backgroundColor: theme.accentHex, color: accentFg }}
-                >
-                  <Wallet className="size-3" />
-                  <span>Inspect Address History →</span>
-                </button>
-              </dd>
-            </div>
-          ) : null}
-
-          {contractAddress ? (
-            <div className="flex flex-col justify-between gap-1.5 py-3.5 sm:flex-row sm:items-center">
-              <dt className="shrink-0 font-medium text-zinc-400">Smart Contract Address</dt>
-              <dd className="flex items-center gap-2 font-mono break-all text-amber-300">
-                <span>{contractAddress}</span>
-                <button
-                  type="button"
-                  onClick={() => void onCopy("contract", contractAddress)}
-                  className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-300 hover:text-white"
-                >
-                  {copiedKey === "contract" ? (
-                    <Check className="size-3.5 text-emerald-400" />
-                  ) : (
-                    <Copy className="size-3.5" />
-                  )}
-                </button>
-              </dd>
-            </div>
-          ) : null}
-
-          {tx.memo ? (
-            <div className="flex items-center justify-between gap-3 py-3.5">
-              <dt className="font-medium text-zinc-400">Memo / Destination Tag</dt>
-              <dd className="font-mono font-semibold text-white">{tx.memo}</dd>
-            </div>
-          ) : null}
-
-          {tx.note ? (
-            <div className="flex items-center justify-between gap-3 py-3.5">
-              <dt className="font-medium text-zinc-400">On-Chain Note</dt>
-              <dd className="font-mono text-emerald-300">{tx.note}</dd>
-            </div>
-          ) : null}
-        </dl>
-
-        {/* Chain-Specific Technical Factors & UTXO / Contract State Breakdown */}
-        <div
-          className="rounded-2xl border bg-[#0b0e17] p-4"
-          style={{ borderColor: `${theme.accentHex}40` }}
-        >
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <span
-              className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase"
-              style={{ color: theme.accentHex }}
-            >
-              <Cpu className="size-3.5" />
-              <span>
-                {theme.architecture === "utxo"
-                  ? `${theme.explorerName} · UTXO Inputs (vin) & Outputs (vout)`
-                  : theme.architecture === "tron"
-                    ? "TRON TVM Resource Consumption & TRC-20 Transfer Event"
-                    : theme.architecture === "evm"
-                      ? "EVM Gas Telemetry & ERC-20 / BEP-20 Transfer Event Log"
-                      : `${theme.explorerName} · Native Protocol Execution Log`}
+              <ArrowRight className="size-3.5 text-emerald-400" />
+              <span className="text-zinc-400">To</span>
+              <button
+                type="button"
+                onClick={() => tx.toAddress && onSelectQuery(tx.toAddress, chain)}
+                className="text-sky-300 hover:underline"
+              >
+                {shortAddress(tx.toAddress || "", 10, 8)}
+              </button>
+              <span className="ms-auto font-bold text-emerald-300">
+                {formatAmount(tx.amount, 6)} {tx.symbol}{" "}
+                <span className="text-zinc-400">({formatUsdFull(displayUsd)})</span>
               </span>
-            </span>
-            <span className="font-mono text-[10px] text-zinc-400">
-              {coin.name} ({coin.symbol})
-            </span>
+            </div>
           </div>
 
-          {theme.architecture === "utxo" ? (
-            <div className="space-y-3 text-xs">
-              <div className="grid gap-3 md:grid-cols-2">
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-3.5">
-                  <div className="flex items-center justify-between">
-                    <p className="font-mono text-[10px] font-bold text-amber-300 uppercase">
-                      Consumed UTXO Input (vin #0)
-                    </p>
-                    <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[9px] text-zinc-300">
-                      {chain === "btc" || chain === "ltc" ? "Witness V0_P2WPKH" : "UTXO ScriptSig"}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => tx.fromAddress && onSelectQuery(tx.fromAddress)}
-                    className="mt-1.5 block font-mono text-[11px] break-all text-left text-sky-300 hover:underline"
-                  >
-                    {tx.fromAddress || "Input UTXO"}
-                  </button>
-                  <p className="mt-1.5 font-mono text-xs font-bold text-white">
-                    {formatAmount(tx.amount + tx.fee, 8)} {tx.symbol}
-                  </p>
+          {/* Resources Consumed & Fee + TVM Call Data */}
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            <div className="rounded-2xl border border-white/10 bg-[#0d0a0e] p-4 text-xs">
+              <p className="font-mono text-[10px] font-bold text-zinc-400 uppercase">Resources Consumed &amp; Fee</p>
+              <div className="mt-2.5 space-y-2 font-mono">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-400">Consume Bandwidth</span>
+                  <span className="font-semibold text-white">{meta.bandwidth ?? 345} Bandwidth</span>
                 </div>
-
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-3.5">
-                  <div className="flex items-center justify-between">
-                    <p className="font-mono text-[10px] font-bold text-emerald-300 uppercase">
-                      Created UTXO Output (vout #0 · Spendable)
-                    </p>
-                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-300">
-                      UNSPENT
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => tx.toAddress && onSelectQuery(tx.toAddress)}
-                    className="mt-1.5 block font-mono text-[11px] break-all text-left text-sky-300 hover:underline"
-                  >
-                    {tx.toAddress || "Recipient Output Script"}
-                  </button>
-                  <p className="mt-1.5 font-mono text-xs font-bold text-emerald-400">
-                    {formatAmount(tx.amount, 8)} {tx.symbol} (≈ {formatUsdFull(tx.usdValue)})
-                  </p>
-                </div>
-              </div>
-            </div>
-          ) : theme.architecture === "tron" ? (
-            <div className="space-y-3 text-xs">
-              <div className="grid gap-2 sm:grid-cols-3">
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
-                  <span className="text-[10px] text-zinc-400">Bandwidth Consumed</span>
-                  <p className="mt-0.5 font-mono font-semibold text-white">{meta.bandwidth} Bandwidth Points</p>
-                </div>
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
-                  <span className="text-[10px] text-zinc-400">TVM Energy Usage</span>
-                  <p className="mt-0.5 font-mono font-semibold text-emerald-300">
-                    {chain === "trc20" ? `${meta.energy.toLocaleString()} Energy` : "0 Energy (Native TRX)"}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
-                  <span className="text-[10px] text-zinc-400">TVM Contract Result</span>
-                  <p
-                    className={cn(
-                      "mt-0.5 font-mono font-semibold",
-                      isPending ? "text-amber-300" : isFailed ? "text-rose-400" : "text-emerald-400",
-                    )}
-                  >
-                    {isPending ? "PENDING · MEMPOOL" : isFailed ? "REVERTED · RET = 0" : "SUCCESS · RET = 1"}
-                  </p>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-white/8 bg-[#121724] p-3 font-mono text-[11px]">
-                <p className="text-[10px] font-bold text-zinc-400 uppercase">
-                  {chain === "trc20"
-                    ? "TRC-20 Transfer(address indexed _from, address indexed _to, uint256 _value)"
-                    : "TRON System Contract TransferContract"}
-                </p>
-                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-zinc-200">
-                  <span className="text-zinc-400">From</span>
-                  <button
-                    type="button"
-                    onClick={() => tx.fromAddress && onSelectQuery(tx.fromAddress)}
-                    className="text-sky-300 hover:underline"
-                  >
-                    {shortAddress(tx.fromAddress || "", 10, 8)}
-                  </button>
-                  <ArrowRight className="size-3.5 text-emerald-400" />
-                  <span className="text-zinc-400">To</span>
-                  <button
-                    type="button"
-                    onClick={() => tx.toAddress && onSelectQuery(tx.toAddress)}
-                    className="text-sky-300 hover:underline"
-                  >
-                    {shortAddress(tx.toAddress || "", 10, 8)}
-                  </button>
-                  <span className="ms-auto font-bold text-emerald-300">
-                    {formatAmount(tx.amount, 6)} {tx.symbol}
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-400">Consume Energy</span>
+                  <span className="font-semibold text-emerald-300">
+                    {chain === "trc20" ? `${(meta.energy ?? 64285).toLocaleString()} Energy` : "0 Energy (Native TRX)"}
                   </span>
                 </div>
+                <div className="flex items-center justify-between border-t border-white/8 pt-2">
+                  <span className="text-zinc-400">Fee Paid</span>
+                  <span className="font-bold text-white">
+                    {formatAmount(tx.fee, 6)} {feeSymbol}
+                    {isTronify ? " (Tronify Energy Rental)" : ""}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-[#0d0a0e] p-4 text-xs">
+              <p className="font-mono text-[10px] font-bold text-zinc-400 uppercase">TVM Method &amp; Call Data</p>
+              <p className="mt-2 font-mono text-[11px] font-semibold text-sky-300">
+                {chain === "trc20"
+                  ? "Function: transfer(address _to, uint256 _value) · MethodID: 0xa9059cbb"
+                  : "System Contract: TransferContract (Native TRX)"}
+              </p>
+              <p className="mt-2 rounded-lg bg-black/50 p-2 font-mono text-[10px] break-all text-zinc-400">
+                {chain === "trc20" ? calldataHex : "0x (Native TransferContract)"}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  /* =========================================================================
+   * 3. EVM MAINNETS (Etherscan / BscScan / PolygonScan / Snowtrace)
+   * ========================================================================= */
+  const renderEvmLayout = () => {
+    const gasUsed = meta.gasUsed ?? (isTokenTransfer ? 46_109 : 21_000);
+    const gasLimit = meta.gasLimit ?? (isTokenTransfer ? 65_000 : 21_000);
+    const gasPct = ((gasUsed / Math.max(1, gasLimit)) * 100).toFixed(2);
+    const baseGwei = chain === "eth" ? 11.4 : chain === "bnb" ? 1.0 : chain === "pol" ? 28.5 : 25.0;
+    const priorityGwei = chain === "eth" ? 1.5 : 0.5;
+    const maxGwei = Math.round((baseGwei * 1.4 + priorityGwei) * 10) / 10;
+    const tokenStandardLabel = chain === "bnb" ? "BEP-20" : "ERC-20";
+    const topic0 = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+
+    return (
+      <div className="space-y-4">
+        <div className="rounded-3xl border border-white/12 bg-[#101625]/95 p-5 shadow-2xl">
+          {/* Etherscan Tabs: Overview | Logs (1) | State */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div className="flex items-center gap-1.5">
+              {(
+                [
+                  { id: "overview", label: "Overview" },
+                  { id: "logs", label: "Logs (1)" },
+                  { id: "state", label: "State" },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setEvmTab(t.id)}
+                  className={cn(
+                    "rounded-xl px-3.5 py-1.5 font-mono text-xs font-bold transition-all",
+                    evmTab === t.id
+                      ? "shadow-md"
+                      : "border border-white/10 bg-white/5 text-zinc-300 hover:text-white",
+                  )}
+                  style={
+                    evmTab === t.id
+                      ? { backgroundColor: theme.accentHex, color: accentFg }
+                      : undefined
+                  }
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono text-[11px] text-zinc-400">{theme.explorerName}</span>
+          </div>
+
+          {/* Transaction Action Bar */}
+          <div className="mt-4 rounded-2xl border border-white/10 bg-[#0b101c] px-4 py-3 text-xs">
+            <span className="me-2 font-mono text-[10px] font-bold text-zinc-400 uppercase">Transaction Action:</span>
+            <span className="font-mono text-white">
+              ▸ Transfer{" "}
+              <strong style={{ color: theme.accentHex }}>
+                {formatAmount(tx.amount, 8)} {tx.symbol}
+              </strong>{" "}
+              ({formatUsdFull(displayUsd)}) From{" "}
+              <button
+                type="button"
+                onClick={() => tx.fromAddress && onSelectQuery(tx.fromAddress, chain)}
+                className="text-sky-300 hover:underline"
+              >
+                {shortAddress(tx.fromAddress || "", 8, 6)}
+              </button>{" "}
+              To{" "}
+              <button
+                type="button"
+                onClick={() => tx.toAddress && onSelectQuery(tx.toAddress, chain)}
+                className="text-sky-300 hover:underline"
+              >
+                {shortAddress(tx.toAddress || "", 8, 6)}
+              </button>
+            </span>
+          </div>
+
+          {evmTab === "overview" ? (
+            <dl className="mt-4 divide-y divide-white/8 rounded-2xl border border-white/10 bg-[#0b101c] px-4 text-xs">
+              <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+                <dt className="shrink-0 text-zinc-400">Transaction Hash:</dt>
+                <dd className="flex items-center gap-2 font-mono break-all text-white">
+                  <span>{tx.hash}</span>
+                  <CopyBtn id="hash" value={tx.hash} />
+                </dd>
+              </div>
+              <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+                <dt className="shrink-0 text-zinc-400">Status:</dt>
+                <dd>
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 font-mono text-[11px] font-bold",
+                      isPending
+                        ? "bg-amber-500/20 text-amber-300"
+                        : isFailed
+                          ? "bg-rose-500/20 text-rose-300"
+                          : "bg-emerald-500/20 text-emerald-300",
+                    )}
+                  >
+                    {isPending ? "⏳ Pending" : isFailed ? "✕ Fail" : "✓ Success"}
+                  </span>
+                </dd>
+              </div>
+              <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+                <dt className="shrink-0 text-zinc-400">Block:</dt>
+                <dd className="flex flex-wrap items-center gap-2 font-mono">
+                  <span className="font-bold" style={{ color: theme.accentHex }}>
+                    {meta.blockNumber !== null ? `#${meta.blockNumber.toLocaleString()}` : "Pending"}
+                  </span>
+                  <span className="rounded bg-white/8 px-2 py-0.5 text-[10px] text-zinc-300">
+                    [{(meta.confirmations ?? 0).toLocaleString()} Block Confirmations]
+                  </span>
+                  {meta.blockNumber !== null ? (
+                    <span className="text-[10px] text-zinc-400">{producer}</span>
+                  ) : null}
+                </dd>
+              </div>
+              <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+                <dt className="shrink-0 text-zinc-400">Timestamp:</dt>
+                <dd className="font-mono text-white">
+                  {relAge} ({isoTime})
+                </dd>
+              </div>
+              {tx.fromAddress ? (
+                <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+                  <dt className="shrink-0 text-zinc-400">From:</dt>
+                  <dd className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onSelectQuery(tx.fromAddress!, chain)}
+                      className="font-mono break-all text-sky-300 hover:underline"
+                    >
+                      {tx.fromAddress}
+                    </button>
+                    <CopyBtn id="from" value={tx.fromAddress} />
+                  </dd>
+                </div>
+              ) : null}
+              <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+                <dt className="shrink-0 text-zinc-400">Interacted With (To):</dt>
+                <dd className="flex flex-wrap items-center gap-2">
+                  {isTokenTransfer && contractAddress ? (
+                    <>
+                      <span className="font-mono break-all text-amber-300">{contractAddress}</span>
+                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+                        ✓ Verified ({coin.symbol})
+                      </span>
+                      <CopyBtn id="contract" value={contractAddress} />
+                    </>
+                  ) : tx.toAddress ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onSelectQuery(tx.toAddress!, chain)}
+                        className="font-mono break-all text-sky-300 hover:underline"
+                      >
+                        {tx.toAddress}
+                      </button>
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                        ✓ Verified
+                      </span>
+                      <CopyBtn id="to" value={tx.toAddress} />
+                    </>
+                  ) : null}
+                </dd>
+              </div>
+              {isTokenTransfer ? (
+                <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+                  <dt className="shrink-0 text-zinc-400">{tokenStandardLabel} Tokens Transferred:</dt>
+                  <dd className="flex flex-wrap items-center gap-1.5 font-mono text-white">
+                    <span className="text-zinc-400">From</span>
+                    <button
+                      type="button"
+                      onClick={() => tx.fromAddress && onSelectQuery(tx.fromAddress, chain)}
+                      className="text-sky-300 hover:underline"
+                    >
+                      {shortAddress(tx.fromAddress || "", 6, 4)}
+                    </button>
+                    <span className="text-zinc-400">To</span>
+                    <button
+                      type="button"
+                      onClick={() => tx.toAddress && onSelectQuery(tx.toAddress, chain)}
+                      className="text-sky-300 hover:underline"
+                    >
+                      {shortAddress(tx.toAddress || "", 6, 4)}
+                    </button>
+                    <span className="text-zinc-400">For</span>
+                    <strong className="text-emerald-300">
+                      {formatAmount(tx.amount, 6)} {tx.symbol}
+                    </strong>
+                    <span className="text-zinc-400">({formatUsdFull(displayUsd)})</span>
+                  </dd>
+                </div>
+              ) : null}
+              <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+                <dt className="shrink-0 text-zinc-400">Value:</dt>
+                <dd className="font-mono font-bold text-white">
+                  {formatAmount(tx.amount, 8)} {tx.symbol}{" "}
+                  <span className="font-normal text-zinc-400">({formatUsdFull(displayUsd)})</span>
+                </dd>
+              </div>
+              <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+                <dt className="shrink-0 text-zinc-400">Transaction Fee:</dt>
+                <dd className="font-mono text-white">
+                  {formatAmount(tx.fee, 8)} {feeSymbol}{" "}
+                  {feeUsd > 0 ? <span className="text-zinc-400">({formatUsdFull(feeUsd)})</span> : null}
+                </dd>
+              </div>
+              <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+                <dt className="shrink-0 text-zinc-400">Gas Price:</dt>
+                <dd className="font-mono text-zinc-200">{(baseGwei + priorityGwei).toFixed(2)} Gwei</dd>
+              </div>
+              <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+                <dt className="shrink-0 text-zinc-400">Gas Limit &amp; Usage by Txn:</dt>
+                <dd className="font-mono text-white">
+                  {gasLimit.toLocaleString()} <span className="text-zinc-500">|</span> {gasUsed.toLocaleString()} (
+                  {gasPct}%)
+                </dd>
+              </div>
+              <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+                <dt className="shrink-0 text-zinc-400">Gas Fees:</dt>
+                <dd className="flex flex-wrap gap-2 font-mono text-[11px] text-zinc-200">
+                  <span className="rounded bg-white/8 px-2 py-0.5">Base: {baseGwei} Gwei</span>
+                  <span className="rounded bg-white/8 px-2 py-0.5">Max: {maxGwei} Gwei</span>
+                  <span className="rounded bg-white/8 px-2 py-0.5">Max Priority: {priorityGwei} Gwei (EIP-1559)</span>
+                </dd>
+              </div>
+              <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+                <dt className="shrink-0 text-zinc-400">Other Attributes:</dt>
+                <dd className="flex flex-wrap gap-2 font-mono text-[11px] text-zinc-300">
+                  <span className="rounded bg-white/8 px-2 py-0.5">Txn Type: 2 (EIP-1559)</span>
+                  <span className="rounded bg-white/8 px-2 py-0.5">Nonce: {meta.nonce}</span>
+                  <span className="rounded bg-white/8 px-2 py-0.5">Position In Block: {txPositionInBlock}</span>
+                </dd>
+              </div>
+              <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-start">
+                <dt className="shrink-0 text-zinc-400">Input Data:</dt>
+                <dd className="w-full max-w-2xl rounded-xl bg-black/50 p-2.5 font-mono text-[10px] break-all text-zinc-300">
+                  {calldataHex}
+                </dd>
+              </div>
+            </dl>
+          ) : evmTab === "logs" ? (
+            <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-[#0b101c] p-4 font-mono text-xs">
+              <p className="text-[11px] font-bold text-emerald-300">
+                Transaction Receipt Event Log #0 · Transfer(address indexed from, address indexed to, uint256 value)
+              </p>
+              <div className="space-y-1.5 text-[11px] text-zinc-300">
+                <p className="break-all">
+                  <span className="text-zinc-500">Address:</span> {contractAddress || tx.toAddress || "Native EVM"}
+                </p>
+                <p className="break-all">
+                  <span className="text-zinc-500">Topic 0:</span> {topic0}
+                </p>
+                <p className="break-all">
+                  <span className="text-zinc-500">Topic 1 (from):</span> {tx.fromAddress || "0x0"}
+                </p>
+                <p className="break-all">
+                  <span className="text-zinc-500">Topic 2 (to):</span> {tx.toAddress || "0x0"}
+                </p>
+                <p className="break-all">
+                  <span className="text-zinc-500">Data (Decoded Value):</span> {formatAmount(tx.amount, 8)} {tx.symbol}
+                </p>
               </div>
             </div>
           ) : (
-            <div className="space-y-3 text-xs">
-              <div className="grid gap-2 sm:grid-cols-3">
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
-                  <span className="text-[10px] text-zinc-400">Gas / Fee Model</span>
-                  <p className="mt-0.5 font-mono font-semibold text-white">{spec.gasModel}</p>
-                </div>
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
-                  <span className="text-[10px] text-zinc-400">Decoded Method</span>
-                  <p className="mt-0.5 truncate font-mono font-semibold text-sky-300">{tx.txMethod || spec.txMethod}</p>
-                </div>
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
-                  <span className="text-[10px] text-zinc-400">Execution Status</span>
-                  <p
-                    className={cn(
-                      "mt-0.5 font-mono font-semibold",
-                      isPending ? "text-amber-300" : isFailed ? "text-rose-400" : "text-emerald-400",
-                    )}
-                  >
-                    {isPending ? "Pending (Mempool)" : isFailed ? "0x0 (Reverted)" : "0x1 (Confirmed)"}
-                  </p>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-white/8 bg-[#121724] p-3 font-mono text-[11px]">
-                <p className="text-[10px] font-bold text-zinc-400 uppercase">
-                  On-Chain State Transition Log
-                </p>
-                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-zinc-200">
-                  <span className="text-zinc-400">Sender</span>
-                  <button
-                    type="button"
-                    onClick={() => tx.fromAddress && onSelectQuery(tx.fromAddress)}
-                    className="text-sky-300 hover:underline"
-                  >
-                    {shortAddress(tx.fromAddress || "", 10, 8)}
-                  </button>
-                  <ArrowRight className="size-3.5 text-emerald-400" />
-                  <span className="text-zinc-400">Recipient</span>
-                  <button
-                    type="button"
-                    onClick={() => tx.toAddress && onSelectQuery(tx.toAddress)}
-                    className="text-sky-300 hover:underline"
-                  >
-                    {shortAddress(tx.toAddress || "", 10, 8)}
-                  </button>
-                  <span className="ms-auto font-bold text-emerald-300">
-                    {formatAmount(tx.amount, 6)} {tx.symbol}
-                  </span>
-                </div>
+            <div className="mt-4 rounded-2xl border border-white/10 bg-[#0b101c] p-4 font-mono text-xs">
+              <p className="mb-3 text-[11px] font-bold text-sky-300">State Changes (EVM State Diff)</p>
+              <div className="space-y-2">
+                {tx.fromAddress ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.03] px-3 py-2">
+                    <span className="text-zinc-300">{shortAddress(tx.fromAddress, 10, 8)} (Sender)</span>
+                    <span className="text-rose-300">
+                      -{formatAmount(tx.amount, 6)} {tx.symbol} · -{formatAmount(tx.fee, 6)} {feeSymbol} gas
+                    </span>
+                  </div>
+                ) : null}
+                {tx.toAddress ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.03] px-3 py-2">
+                    <span className="text-zinc-300">{shortAddress(tx.toAddress, 10, 8)} (Recipient)</span>
+                    <span className="text-emerald-400">
+                      +{formatAmount(tx.amount, 6)} {tx.symbol}
+                    </span>
+                  </div>
+                ) : null}
               </div>
             </div>
           )}
         </div>
       </div>
+    );
+  };
+
+  /* =========================================================================
+   * 4. SOLANA (Solscan), XRP (XRPSCAN), TON (Tonviewer), SUI (Suiscan),
+   *    POLKADOT (Subscan), COSMOS (Mintscan), NEAR (NearBlocks)
+   * ========================================================================= */
+  const renderNativeChainLayout = () => {
+    const nativeRows: { label: string; value: string; accent?: boolean; mono?: boolean }[] =
+      chain === "sol"
+        ? [
+            { label: "Signature", value: tx.hash, mono: true },
+            {
+              label: "Slot #",
+              value: meta.blockNumber !== null ? `#${meta.blockNumber.toLocaleString()}` : "Mempool Pending",
+              accent: true,
+              mono: true,
+            },
+            {
+              label: "Result",
+              value: isPending ? "Processing" : isFailed ? "Failed (InstructionError)" : "Finalized (MAX)",
+              mono: true,
+            },
+            { label: "Timestamp", value: `${isoTime} (${relAge})`, mono: true },
+            {
+              label: "Compute Units",
+              value: `${(meta.gasUsed ?? 150).toLocaleString()} / ${(meta.gasLimit ?? 200_000).toLocaleString()} CU`,
+              mono: true,
+            },
+            {
+              label: "Fee",
+              value: `5,000 lamports (${formatAmount(tx.fee, 6)} ${feeSymbol}${feeUsd > 0 ? ` · ${formatUsdFull(feeUsd)}` : ""})`,
+              mono: true,
+            },
+            { label: "System Program", value: "System Program (11111111111111111111111111111111) · Transfer", mono: true },
+            {
+              label: `${tx.symbol} Balance Change`,
+              value: `Sender -${formatAmount(tx.amount + tx.fee, 6)} ${tx.symbol} → Recipient +${formatAmount(tx.amount, 6)} ${tx.symbol}`,
+              mono: true,
+            },
+          ]
+        : chain === "xrp"
+          ? [
+              { label: "Transaction Hash", value: tx.hash, mono: true },
+              { label: "TransactionType", value: "Payment", mono: true },
+              {
+                label: "Engine Result",
+                value: isPending ? "Queued (Pending Ledger Close)" : isFailed ? "tecPATH_DRY (Failed)" : "tesSUCCESS",
+                accent: true,
+                mono: true,
+              },
+              {
+                label: "Validated Ledger Index #",
+                value: meta.blockNumber !== null ? `#${meta.blockNumber.toLocaleString()}` : "Pending Validation",
+                mono: true,
+              },
+              { label: "Timestamp", value: `${isoTime} (${relAge})`, mono: true },
+              { label: "Destination Tag / Memo", value: tx.memo ? tx.memo : "None (Not Required)", mono: true },
+              {
+                label: "Delivered Amount",
+                value: `${formatAmount(tx.amount, 6)} ${tx.symbol} (${formatUsdFull(displayUsd)})`,
+                mono: true,
+              },
+              { label: "Fee Burned", value: `12 drops (${formatAmount(tx.fee, 6)} XRP)`, mono: true },
+              { label: "Sequence & Flags", value: `Sequence #${meta.nonce} · 0x80000000 (tfFullyCanonicalSig)`, mono: true },
+            ]
+          : chain === "ton"
+            ? [
+                { label: "Event / Message Hash", value: tx.hash, mono: true },
+                {
+                  label: "Masterchain Seqno",
+                  value: meta.blockNumber !== null ? `#${meta.blockNumber.toLocaleString()}` : "Pending",
+                  accent: true,
+                  mono: true,
+                },
+                { label: "Workchain / Shard", value: "0 : 8000000000000000 (Basechain)", mono: true },
+                { label: "Timestamp", value: `${isoTime} (${relAge})`, mono: true },
+                { label: "Value", value: `${formatAmount(tx.amount, 6)} ${tx.symbol} (${formatUsdFull(displayUsd)})`, mono: true },
+                { label: "Total Fees", value: `${formatAmount(tx.fee, 6)} TON (Gas + Storage + Forward)`, mono: true },
+                { label: "Opcode", value: "0x00000000 (Simple Transfer / Text Comment)", mono: true },
+                ...(tx.memo ? [{ label: "Comment / Memo", value: tx.memo, mono: true }] : []),
+              ]
+            : chain === "sui"
+              ? [
+                  { label: "Transaction Digest", value: tx.hash, mono: true },
+                  {
+                    label: "Checkpoint #",
+                    value: meta.blockNumber !== null ? `#${meta.blockNumber.toLocaleString()}` : "Pending",
+                    accent: true,
+                    mono: true,
+                  },
+                  { label: "Execution Status", value: isPending ? "Pending" : isFailed ? "Execution Failure" : "Success (Move VM Finalized)", mono: true },
+                  { label: "Timestamp", value: `${isoTime} (${relAge})`, mono: true },
+                  { label: "Move Call", value: "0x2::pay::split_and_transfer<0x2::sui::SUI>", mono: true },
+                  {
+                    label: "Gas Computation & Budget",
+                    value: `${(meta.gasUsed ?? 1_850).toLocaleString()} / ${(meta.gasLimit ?? 50_000).toLocaleString()} MIST (${formatAmount(tx.fee, 6)} SUI)`,
+                    mono: true,
+                  },
+                  { label: "Object Changes", value: "2 Objects (1 Mutated Gas Coin · 1 Transferred Coin<SUI>)", mono: true },
+                ]
+              : chain === "dot"
+                ? [
+                    { label: "Extrinsic Hash", value: tx.hash, mono: true },
+                    {
+                      label: "Block / Extrinsic ID",
+                      value: meta.blockNumber !== null ? `#${meta.blockNumber.toLocaleString()}-2` : "Mempool Pending",
+                      accent: true,
+                      mono: true,
+                    },
+                    { label: "Module / Call", value: "balances.transferKeepAlive", mono: true },
+                    { label: "Timestamp", value: `${isoTime} (${relAge})`, mono: true },
+                    { label: "Value", value: `${formatAmount(tx.amount, 6)} ${tx.symbol} (${formatUsdFull(displayUsd)})`, mono: true },
+                    {
+                      label: "Partial Fee & Weight",
+                      value: `${formatAmount(tx.fee, 6)} DOT · Weight ${(meta.gasUsed ?? 142_000).toLocaleString()}`,
+                      mono: true,
+                    },
+                    { label: "Nonce", value: `#${meta.nonce}`, mono: true },
+                  ]
+                : chain === "atom"
+                  ? [
+                      { label: "TxHash", value: tx.hash, mono: true },
+                      {
+                        label: "Height #",
+                        value: meta.blockNumber !== null ? `#${meta.blockNumber.toLocaleString()}` : "Mempool Pending",
+                        accent: true,
+                        mono: true,
+                      },
+                      { label: "Status", value: isPending ? "Pending" : isFailed ? "Failed (Code 5)" : "Success (Code 0 · CometBFT)", mono: true },
+                      { label: "Message Type", value: "/cosmos.bank.v1beta1.MsgSend", mono: true },
+                      { label: "Timestamp", value: `${isoTime} (${relAge})`, mono: true },
+                      {
+                        label: "Gas (Used / Wanted)",
+                        value: `${(meta.gasUsed ?? 82_450).toLocaleString()} / ${(meta.gasLimit ?? 120_000).toLocaleString()}`,
+                        mono: true,
+                      },
+                      { label: "Fee", value: `${formatAmount(tx.fee, 6)} ATOM`, mono: true },
+                      ...(tx.memo ? [{ label: "Memo", value: tx.memo, mono: true }] : []),
+                    ]
+                  : [
+                      { label: "Transaction Hash", value: tx.hash, mono: true },
+                      {
+                        label: "Block Height #",
+                        value: meta.blockNumber !== null ? `#${meta.blockNumber.toLocaleString()}` : "Pending",
+                        accent: true,
+                        mono: true,
+                      },
+                      { label: "Execution Outcome", value: isPending ? "Pending" : isFailed ? "Failure" : "Succeeded (Nightshade Finalized)", mono: true },
+                      { label: "Timestamp", value: `${isoTime} (${relAge})`, mono: true },
+                      { label: "Deposit Value", value: `${formatAmount(tx.amount, 6)} ${tx.symbol} (${formatUsdFull(displayUsd)})`, mono: true },
+                      {
+                        label: "Gas Burnt & Fee",
+                        value: `2.42 TGas · ${formatAmount(tx.fee, 6)} ${feeSymbol}`,
+                        mono: true,
+                      },
+                      { label: "Action", value: "Transfer", mono: true },
+                    ];
+
+    return (
+      <div className="rounded-3xl border border-white/12 bg-[#111521]/95 p-5 shadow-2xl">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+          <div className="flex items-center gap-3">
+            <CoinIcon id={coin.id} symbol={coin.symbol} size={40} />
+            <div>
+              <h1 className="font-display text-lg font-bold text-white">{theme.explorerName}</h1>
+              <p className="font-mono text-xs text-zinc-400">
+                {formatAmount(tx.amount, 8)} {tx.symbol} (≈ {formatUsdFull(displayUsd)}) · {producer}
+              </p>
+            </div>
+          </div>
+          <span
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 font-mono text-xs font-bold",
+              isPending
+                ? "border border-amber-400/40 bg-amber-500/15 text-amber-300"
+                : isFailed
+                  ? "border border-rose-400/40 bg-rose-500/15 text-rose-300"
+                  : "border border-emerald-400/40 bg-emerald-500/15 text-emerald-300",
+            )}
+          >
+            {isPending ? <Clock className="size-3.5" /> : isFailed ? <XCircle className="size-3.5" /> : <CheckCircle2 className="size-3.5" />}
+            <span>{isPending ? "Pending" : isFailed ? "Failed" : `${(meta.confirmations ?? 12).toLocaleString()} Confirmations`}</span>
+          </span>
+        </div>
+
+        <dl className="mt-4 divide-y divide-white/8 rounded-2xl border border-white/10 bg-[#0b0e17] px-4 text-xs">
+          {nativeRows.map((row) => (
+            <div key={row.label} className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+              <dt className="shrink-0 text-zinc-400">{row.label}</dt>
+              <dd
+                className={cn("flex items-center gap-2 break-all sm:text-right", row.mono && "font-mono", row.accent ? "font-bold" : "text-white")}
+                style={row.accent ? { color: theme.accentHex } : undefined}
+              >
+                <span>{row.value}</span>
+                {row.value === tx.hash ? <CopyBtn id="hash" value={tx.hash} /> : null}
+              </dd>
+            </div>
+          ))}
+          {tx.fromAddress ? (
+            <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+              <dt className="shrink-0 text-zinc-400">Sender (From)</dt>
+              <dd className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onSelectQuery(tx.fromAddress!, chain)}
+                  className="font-mono break-all text-sky-300 hover:underline"
+                >
+                  {tx.fromAddress}
+                </button>
+                <CopyBtn id="from" value={tx.fromAddress} />
+              </dd>
+            </div>
+          ) : null}
+          {tx.toAddress ? (
+            <div className="flex flex-col justify-between gap-1.5 py-3 sm:flex-row sm:items-center">
+              <dt className="shrink-0 text-zinc-400">Recipient (To)</dt>
+              <dd className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onSelectQuery(tx.toAddress!, chain)}
+                  className="font-mono break-all text-sky-300 hover:underline"
+                >
+                  {tx.toAddress}
+                </button>
+                <CopyBtn id="to" value={tx.toAddress} />
+              </dd>
+            </div>
+          ) : null}
+        </dl>
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      {theme.architecture === "utxo"
+        ? renderUtxoLayout()
+        : theme.architecture === "tron"
+          ? renderTronLayout()
+          : theme.architecture === "evm"
+            ? renderEvmLayout()
+            : renderNativeChainLayout()}
 
       {/* Involved Wallet Address Historical Activity Ledger */}
       {relatedTransactions.length > 0 ? (
@@ -1477,6 +2177,21 @@ function AddressExplorerView({
               </span>
               <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 font-mono text-[10px] text-zinc-300">
                 {data.isKnownPlatformWallet ? "Verified On-Chain Wallet" : "External / Counterparty Address"}
+              </span>
+              <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                {theme.architecture === "utxo"
+                  ? data.chain === "ada"
+                    ? "Shelley eUTXO Account"
+                    : "Native SegWit P2WPKH UTXO"
+                  : theme.architecture === "tron"
+                    ? "TRON TVM Account · Bandwidth & Energy"
+                    : theme.architecture === "evm"
+                      ? "EVM Externally Owned Account (EOA)"
+                      : data.chain === "sol"
+                        ? "Solana System Program Account"
+                        : data.chain === "xrp"
+                          ? "XRP Ledger Account (10 XRP Reserve)"
+                          : `${theme.networkTitle} Account`}
               </span>
             </div>
 
