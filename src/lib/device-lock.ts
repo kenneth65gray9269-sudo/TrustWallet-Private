@@ -5,6 +5,20 @@ const LOGIN_KEY = "trust-saved-login";
 const BIO_KEY = "trust-webauthn";
 const UNLOCK_KEY = "trust-device-unlocked";
 
+let systemPromptBusyUntil = 0;
+
+export function markSystemPromptBusy(ms = 60000) {
+  systemPromptBusyUntil = Date.now() + ms;
+}
+
+export function clearSystemPromptBusy() {
+  systemPromptBusyUntil = 0;
+}
+
+export function isSystemPromptBusy() {
+  return Date.now() < systemPromptBusyUntil;
+}
+
 export type LockPurpose = "unlock" | "transaction" | "setup";
 
 type Pending = {
@@ -79,7 +93,14 @@ export function markSessionUnlocked() {
 }
 
 export function clearSessionUnlock() {
-  sessionStorage.removeItem(UNLOCK_KEY);
+  try {
+    sessionStorage.removeItem(UNLOCK_KEY);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("wallet-session-locked"));
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 function bytesToB64(bytes: Uint8Array) {
@@ -110,6 +131,7 @@ export async function enrollFingerprint() {
     return true;
   }
   try {
+    markSystemPromptBusy(65000);
     const cred = await navigator.credentials.create({
       publicKey: {
         challenge: crypto.getRandomValues(new Uint8Array(32)),
@@ -139,6 +161,8 @@ export async function enrollFingerprint() {
     // Fallback to touch biometric enrollment when platform passkey provider is not configured on device
     localStorage.setItem(BIO_KEY, "biometric-sensor-v1");
     return true;
+  } finally {
+    clearSystemPromptBusy();
   }
   localStorage.setItem(BIO_KEY, "biometric-sensor-v1");
   return true;
@@ -152,6 +176,7 @@ export async function verifyFingerprint() {
     return true;
   }
   try {
+    markSystemPromptBusy(65000);
     const cred = await navigator.credentials.get({
       publicKey: {
         challenge: crypto.getRandomValues(new Uint8Array(32)),
@@ -164,6 +189,8 @@ export async function verifyFingerprint() {
   } catch {
     // If stored credential is stale or from another session, re-enroll / accept biometric touch
     return enrollFingerprint();
+  } finally {
+    clearSystemPromptBusy();
   }
   return true;
 }

@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { LogoMark } from "@/components/logo";
-import { markSessionUnlocked, requestDeviceAuth, sessionUnlocked } from "@/lib/device-lock";
+import {
+  clearSessionUnlock,
+  isSystemPromptBusy,
+  markSessionUnlocked,
+  requestDeviceAuth,
+  sessionUnlocked,
+} from "@/lib/device-lock";
 import { useWallet } from "@/lib/store";
 
 export function AuthGate({ children }: { children: ReactNode }) {
@@ -37,7 +43,40 @@ export function AuthGate({ children }: { children: ReactNode }) {
       markSessionUnlocked();
       setUnlocked(true);
     });
-  }, [hydrated, authenticated, navigate]);
+  }, [hydrated, authenticated, unlocked, navigate]);
+
+  // Mandatory Instant Lock whenever user leaves the wallet (tab hidden, app backgrounded, or navigating outside /wallet*)
+  useEffect(() => {
+    function lockImmediately() {
+      if (isSystemPromptBusy()) return;
+      clearSessionUnlock();
+      asked.current = false;
+      setUnlocked(false);
+    }
+
+    function onVisibilityChange() {
+      if (document.visibilityState === "hidden") {
+        lockImmediately();
+      }
+    }
+
+    function onPageHide() {
+      if (!isSystemPromptBusy()) {
+        clearSessionUnlock();
+      }
+    }
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", onPageHide);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", onPageHide);
+      if (!isSystemPromptBusy()) {
+        clearSessionUnlock();
+      }
+    };
+  }, []);
 
   if (!hydrated || !authenticated || !unlocked) {
     return (

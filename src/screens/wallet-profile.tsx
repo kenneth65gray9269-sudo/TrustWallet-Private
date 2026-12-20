@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { Camera, User } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { WalletShell } from "@/components/wallet-shell";
+import { markSystemPromptBusy } from "@/lib/device-lock";
 import { t } from "@/lib/i18n";
 import { useWallet, type Profile } from "@/lib/store";
 
@@ -13,7 +15,7 @@ function readImage(file: File): Promise<string> {
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = () => {
-      const max = 900;
+      const max = 640;
       const scale = Math.min(1, max / Math.max(img.width, img.height));
       const canvas = document.createElement("canvas");
       canvas.width = Math.round(img.width * scale);
@@ -41,7 +43,7 @@ export function WalletProfileScreen() {
   const logout = useWallet((s) => s.logout);
   const copy = t();
   const navigate = useNavigate();
-  const fileRef = useRef<HTMLInputElement>(null);
+  const avatarRef = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState<Profile>(profile);
 
   useEffect(() => {
@@ -52,12 +54,20 @@ export function WalletProfileScreen() {
     setForm((s) => ({ ...s, [key]: value }));
   }
 
-  async function onFile(e: ChangeEvent<HTMLInputElement>) {
+  async function onAvatarFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const data = await readImage(file);
-      set("licensePhoto", data);
+      const next: Profile = {
+        ...form,
+        avatarUrl: data,
+        nationalId: form.nationalId || profile.nationalId || "",
+        licensePhoto: form.licensePhoto ?? profile.licensePhoto ?? null,
+      };
+      setForm(next);
+      setProfile(next);
+      toast.success("Profile photo updated.");
     } catch {
       toast.error("Could not read that image.");
     }
@@ -68,18 +78,25 @@ export function WalletProfileScreen() {
     if (
       !form.firstName.trim() ||
       !form.lastName.trim() ||
-      !form.email.trim() ||
-      !form.address.trim() ||
-      !form.phone.trim() ||
-      !form.nationalId.trim() ||
-      !form.licensePhoto
+      !form.email.trim()
     ) {
       toast.error(copy.profile.required);
       return;
     }
-    setProfile(form);
+    setProfile({
+      ...form,
+      firstName: form.firstName.trim(),
+      lastName: form.lastName.trim(),
+      email: form.email.trim(),
+      phone: form.phone.trim(),
+      address: form.address.trim(),
+      nationalId: form.nationalId || profile.nationalId || "",
+      licensePhoto: form.licensePhoto ?? profile.licensePhoto ?? null,
+    });
     toast.success(copy.profile.saved);
   }
+
+  const displayAvatar = form.avatarUrl || form.footballer?.imageUrl || null;
 
   return (
     <WalletShell title={copy.profile.title}>
@@ -99,7 +116,7 @@ export function WalletProfileScreen() {
                 <span className="text-[10px] font-normal leading-none tracking-tight text-[#8b98a5]">verified</span>
               </span>
             </h1>
-            <p className="mt-1 text-sm text-muted">{copy.profile.sub}</p>
+            <p className="mt-1 text-sm text-muted">Manage your personal wallet profile and avatar photo.</p>
           </div>
           <Button
             type="button"
@@ -113,7 +130,62 @@ export function WalletProfileScreen() {
             {copy.wallet.logout}
           </Button>
         </div>
-        <div className="mt-6 grid gap-4">
+
+        {/* Profile Photo Card */}
+        <div className="mt-6 flex items-center gap-4 rounded-2xl bg-card p-4 shadow-border">
+          <div className="relative shrink-0">
+            {displayAvatar ? (
+              <img
+                src={displayAvatar}
+                alt={form.firstName || "Profile"}
+                className="size-16 rounded-full object-cover shadow-border"
+              />
+            ) : (
+              <div className="flex size-16 items-center justify-center rounded-full bg-background text-muted shadow-border">
+                <User className="size-7" />
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                markSystemPromptBusy(60000);
+                avatarRef.current?.click();
+              }}
+              className="absolute -right-1 -bottom-1 flex size-7 items-center justify-center rounded-full bg-primary text-white shadow-md"
+              title="Upload profile photo"
+            >
+              <Camera className="size-3.5" />
+            </button>
+            <input
+              ref={avatarRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                void onAvatarFile(e);
+                e.target.value = "";
+              }}
+            />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-display text-base font-semibold text-foreground">
+              {[form.firstName, form.lastName].filter(Boolean).join(" ") || "Wallet Holder"}
+            </p>
+            <p className="truncate text-xs text-muted">{form.email || "No email set"}</p>
+            <button
+              type="button"
+              onClick={() => {
+                markSystemPromptBusy(60000);
+                avatarRef.current?.click();
+              }}
+              className="mt-1.5 text-xs font-semibold text-primary hover:underline"
+            >
+              Change profile photo
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <label className="flex flex-col gap-2">
             <Label>{copy.profile.first}</Label>
             <Input value={form.firstName} onChange={(e) => set("firstName", e.target.value)} required />
@@ -128,45 +200,14 @@ export function WalletProfileScreen() {
           <Input type="email" value={form.email} onChange={(e) => set("email", e.target.value)} required />
         </label>
         <label className="mt-4 flex flex-col gap-2">
-          <Label>{copy.profile.address}</Label>
-          <Input value={form.address} onChange={(e) => set("address", e.target.value)} required />
+          <Label>{copy.profile.phone}</Label>
+          <Input value={form.phone} onChange={(e) => set("phone", e.target.value)} />
         </label>
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <label className="flex flex-col gap-2">
-            <Label>{copy.profile.phone}</Label>
-            <Input value={form.phone} onChange={(e) => set("phone", e.target.value)} required />
-          </label>
-          <label className="flex flex-col gap-2">
-            <Label>{copy.profile.nationalId}</Label>
-            <Input value={form.nationalId} onChange={(e) => set("nationalId", e.target.value)} required />
-          </label>
-        </div>
-        <div className="mt-6">
-          <Label>{copy.profile.license}</Label>
-          <p className="mt-1 text-xs text-muted">{copy.profile.licenseHint}</p>
-          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => void onFile(e)} />
-          {form.licensePhoto ? (
-            <div className="mt-3 overflow-hidden rounded-xl bg-card shadow-border">
-              <img src={form.licensePhoto} alt="ID document" className="max-h-56 w-full object-contain" />
-              <div className="flex gap-2 p-3">
-                <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
-                  Replace
-                </Button>
-                <Button type="button" variant="ghost" size="sm" onClick={() => set("licensePhoto", null)}>
-                  {copy.profile.remove}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => fileRef.current?.click()}
-              className="mt-3 flex h-36 w-full items-center justify-center rounded-xl border border-dashed border-border-strong text-sm text-muted"
-            >
-              Upload photo
-            </button>
-          )}
-        </div>
+        <label className="mt-4 flex flex-col gap-2">
+          <Label>{copy.profile.address}</Label>
+          <Input value={form.address} onChange={(e) => set("address", e.target.value)} />
+        </label>
+
         <Button type="submit" variant="solid" size="lg" className="mt-8 w-full">
           {copy.profile.save}
         </Button>

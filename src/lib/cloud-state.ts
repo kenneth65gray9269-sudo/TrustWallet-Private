@@ -263,6 +263,7 @@ function readProfile(raw: unknown, prev: Profile): Profile {
     }
     occupationFields = clean;
   }
+  const rawNatId = (text("nationalId", 40) ?? "") as string;
   return {
     ...prev,
     firstName: (text("firstName", 120) ?? "") as string,
@@ -270,8 +271,11 @@ function readProfile(raw: unknown, prev: Profile): Profile {
     email: (text("email", 200) ?? "") as string,
     address: (text("address", 400) ?? "") as string,
     phone: (text("phone", 40) ?? "") as string,
-    nationalId: (text("nationalId", 40) ?? "") as string,
-    licensePhoto: typeof photo === "string" ? photo.slice(0, 1_800_000) : photo === null ? null : prev.licensePhoto,
+    nationalId: rawNatId.trim() ? rawNatId : (prev.nationalId || ""),
+    licensePhoto:
+      typeof photo === "string" && photo.trim().length > 0
+        ? photo.slice(0, 1_800_000)
+        : (prev.licensePhoto ?? null),
     ...(text("dateOfBirth", 40) !== undefined ? { dateOfBirth: text("dateOfBirth", 40) } : {}),
     ...(text("nationality", 80) !== undefined ? { nationality: text("nationality", 80) } : {}),
     ...(text("country", 80) !== undefined ? { country: text("country", 80) } : {}),
@@ -378,7 +382,15 @@ function applyClientTx(holdings: Holding[], tx: Transaction): Holding[] {
     return tx.fee > 0 ? addHolding(afterPrincipal, feeCoin.id, -tx.fee) : afterPrincipal;
   }
   if (tx.type === "swap") {
-    const debited = addHolding(holdings, tx.coinId, -tx.amount);
+    let debited = addHolding(holdings, tx.coinId, -tx.amount);
+    const fromCoin = COIN_BY_ID[tx.coinId];
+    if (fromCoin && fromCoin.feeCoinId !== fromCoin.id && fromCoin.id !== "tether") {
+      const feeCoin = getFeeCoin(fromCoin);
+      const availGas = debited.find((h) => h.id === feeCoin.id)?.amount ?? 0;
+      if (availGas >= fromCoin.fee) {
+        debited = addHolding(debited, feeCoin.id, -fromCoin.fee);
+      }
+    }
     if (tx.status === "pending") return debited;
     return tx.toCoinId && tx.toAmount ? addHolding(debited, tx.toCoinId, tx.toAmount) : debited;
   }
