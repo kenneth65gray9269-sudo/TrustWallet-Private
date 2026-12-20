@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { LogoMark } from "@/components/logo";
 import {
   clearSessionUnlock,
@@ -10,20 +10,30 @@ import {
 } from "@/lib/device-lock";
 import { useWallet } from "@/lib/store";
 
+const isPublicExplorerRoute = (pathname?: string) => {
+  if (pathname && pathname.startsWith("/wallet/tx/")) return true;
+  if (typeof window !== "undefined" && window.location.pathname.startsWith("/wallet/tx/")) return true;
+  return false;
+};
+
 export function AuthGate({ children }: { children: ReactNode }) {
   const hydrated = useWallet((s) => s.hydrated);
   const authenticated = useWallet((s) => s.authenticated);
   const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const publicExplorer = isPublicExplorerRoute(pathname);
   const [unlocked, setUnlocked] = useState(() => sessionUnlocked());
   const asked = useRef(false);
 
   useEffect(() => {
+    if (publicExplorer) return;
     if (hydrated && !authenticated) {
       void navigate({ to: "/" });
     }
-  }, [hydrated, authenticated, navigate]);
+  }, [hydrated, authenticated, publicExplorer, navigate]);
 
   useEffect(() => {
+    if (publicExplorer) return;
     if (!hydrated || !authenticated) return;
     if (sessionUnlocked()) {
       setUnlocked(true);
@@ -43,25 +53,42 @@ export function AuthGate({ children }: { children: ReactNode }) {
       markSessionUnlocked();
       setUnlocked(true);
     });
-  }, [hydrated, authenticated, unlocked, navigate]);
+  }, [hydrated, authenticated, unlocked, publicExplorer, navigate]);
 
-  // Mandatory Instant Lock whenever user leaves the wallet (tab hidden, app backgrounded, or navigating outside /wallet*)
+  // Mandatory 1-Second Lock whenever user leaves the wallet (tab hidden, app backgrounded, or navigating outside /wallet*)
   useEffect(() => {
+    let hiddenTimer: number | null = null;
+
+    function clearHiddenTimer() {
+      if (hiddenTimer !== null) {
+        window.clearTimeout(hiddenTimer);
+        hiddenTimer = null;
+      }
+    }
+
     function lockImmediately() {
-      if (isSystemPromptBusy()) return;
+      if (isSystemPromptBusy() || isPublicExplorerRoute()) return;
       clearSessionUnlock();
       asked.current = false;
       setUnlocked(false);
     }
 
     function onVisibilityChange() {
+      if (isPublicExplorerRoute()) return;
       if (document.visibilityState === "hidden") {
-        lockImmediately();
+        clearHiddenTimer();
+        hiddenTimer = window.setTimeout(() => {
+          if (document.visibilityState === "hidden") {
+            lockImmediately();
+          }
+        }, 1000);
+      } else {
+        clearHiddenTimer();
       }
     }
 
     function onPageHide() {
-      if (!isSystemPromptBusy()) {
+      if (!isSystemPromptBusy() && !isPublicExplorerRoute()) {
         clearSessionUnlock();
       }
     }
@@ -70,13 +97,24 @@ export function AuthGate({ children }: { children: ReactNode }) {
     window.addEventListener("pagehide", onPageHide);
 
     return () => {
+      clearHiddenTimer();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pagehide", onPageHide);
-      if (!isSystemPromptBusy()) {
-        clearSessionUnlock();
-      }
+      window.setTimeout(() => {
+        if (
+          !isSystemPromptBusy() &&
+          typeof window !== "undefined" &&
+          !window.location.pathname.startsWith("/wallet")
+        ) {
+          clearSessionUnlock();
+        }
+      }, 1000);
     };
   }, []);
+
+  if (publicExplorer) {
+    return <>{children}</>;
+  }
 
   if (!hydrated || !authenticated || !unlocked) {
     return (

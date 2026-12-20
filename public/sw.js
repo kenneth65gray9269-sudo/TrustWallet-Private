@@ -1,4 +1,4 @@
-const CACHE = "trust-shell-v6";
+const CACHE = "trust-shell-v17";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -22,8 +22,6 @@ function isVolatile(url) {
     url.pathname.includes("serverFn") ||
     url.pathname.includes("_server") ||
     url.pathname.startsWith("/api/") ||
-    url.pathname.endsWith(".js") ||
-    url.pathname.endsWith(".css") ||
     url.pathname === "/" ||
     url.pathname.endsWith(".html")
   );

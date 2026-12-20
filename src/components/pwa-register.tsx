@@ -9,13 +9,13 @@ export function PwaRegister() {
       });
       return;
     }
-    const url = `${import.meta.env.BASE_URL}sw.js?v=12`;
+    const url = `${import.meta.env.BASE_URL}sw.js?v=17`;
     void navigator.serviceWorker
       .register(url)
       .then((reg) => {
         navigator.serviceWorker.addEventListener("controllerchange", () => {
-          if (sessionStorage.getItem("aurex-sw-reloaded") === "1") return;
-          sessionStorage.setItem("aurex-sw-reloaded", "1");
+          if (sessionStorage.getItem("aurex-sw-v17-reloaded") === "1") return;
+          sessionStorage.setItem("aurex-sw-v17-reloaded", "1");
           window.location.reload();
         });
         void reg.update();

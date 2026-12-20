@@ -2,7 +2,14 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, ChevronLeft, Copy, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
-import { enrollFingerprint, getPasscode, hasFingerprint, markSessionUnlocked, verifyFingerprint } from "@/lib/device-lock";
+import {
+  clearSessionUnlock,
+  enrollFingerprint,
+  getPasscode,
+  hasFingerprint,
+  markSessionUnlocked,
+  verifyFingerprint,
+} from "@/lib/device-lock";
 import { generateMnemonic12, validateMnemonic } from "@/lib/mnemonic";
 import { useWallet } from "@/lib/store";
 
@@ -27,6 +34,7 @@ export function WelcomeScreen() {
 
   useEffect(() => {
     try {
+      clearSessionUnlock();
       const mode = sessionStorage.getItem("trust-welcome-mode");
       if (mode === "new" || mode === "import") {
         sessionStorage.removeItem("trust-welcome-mode");

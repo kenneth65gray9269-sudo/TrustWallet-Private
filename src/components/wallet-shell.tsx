@@ -98,7 +98,7 @@ export function WalletShell({
         </div>
       ) : null}
       {chromeless ? (
-        <div className="mx-auto min-h-dvh max-w-xl">{children}</div>
+        <div className="min-h-dvh w-full">{children}</div>
       ) : (
         <div className="mx-auto flex min-h-dvh max-w-6xl">
           <aside className="sticky top-0 hidden h-dvh w-[88px] shrink-0 flex-col items-center border-e border-border py-5 md:flex">
